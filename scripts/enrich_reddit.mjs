@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { itemFromSqlRow, jsonlPath, writeItems } from './jsonl.mjs';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -379,6 +380,16 @@ const afterCount = all(db, 'SELECT COUNT(*) AS n FROM items')[0].n;
 if (afterCount !== beforeCount) throw new Error(`count ${afterCount} != ${beforeCount}`);
 
 db.run('VACUUM');
+const colInfo = db.prepare('PRAGMA table_info(items)');
+const colNames = [];
+while (colInfo.step()) colNames.push(colInfo.getAsObject().name);
+colInfo.free();
+const tgCol = colNames.includes('tg_url') ? 'tg_url' : 'NULL AS tg_url';
+const dump = db.prepare(`SELECT id, u, c, d, t, s, a, an, tx, m, tg, ${tgCol} FROM items ORDER BY id`);
+const dumped = [];
+while (dump.step()) dumped.push(itemFromSqlRow(dump.getAsObject()));
+dump.free();
+writeItems(jsonlPath, dumped);
 const bytes = db.export();
 db.close();
 const check = new SQL.Database(bytes);

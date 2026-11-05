@@ -25,6 +25,7 @@
 html, body { height: 100%; }
 body {
   margin: 0;
+  overflow: hidden;
   background: var(--bg);
   color: var(--ink);
   font: 15px/1.45 var(--sans);
@@ -37,16 +38,24 @@ a { color: var(--blue-deep); }
 
 .app {
   height: 100dvh;
-  max-width: 1120px;
+  max-width: 1280px;
   margin: 0 auto;
-  padding: 16px 16px 12px;
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.header { flex: 0 0 auto; }
+.topbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 12px;
 }
 .header h1 {
   margin: 0;
-  font-size: 1.35rem;
+  font-size: 1.2rem;
   font-weight: 720;
   letter-spacing: .01em;
 }
@@ -54,10 +63,23 @@ a { color: var(--blue-deep); }
   margin: 2px 0 0;
   min-height: 1.2em;
   color: var(--muted);
+  font-size: .88rem;
+}
+.notice {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--blue-soft);
+  border: 1px solid #b7def8;
+  border-radius: 12px;
   font-size: .9rem;
 }
 
+.header, .notice, .pager { flex: 0 0 auto; }
 .toolbar {
+  flex: 0 0 auto;
+  max-height: 50dvh;
+  overflow: auto;
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -68,7 +90,7 @@ a { color: var(--blue-deep); }
 }
 .search-row {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 8px;
 }
 .search, .select, .btn {
@@ -80,13 +102,11 @@ a { color: var(--blue-deep); }
 .search { width: 100%; outline: none; }
 .search:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(29, 155, 240, .15); }
 .btn:hover, .select:hover { border-color: #cfc5b8; }
-
-.chips, .accounts, .tag-filters {
+.chips, .accounts, .tag-filters, .active-filters, .admin-actions, .batch {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-.accounts, .tag-filters { max-height: 78px; overflow: auto; }
 .chip, .acc, .tag-chip {
   appearance: none;
   border: 1px solid var(--line);
@@ -111,14 +131,31 @@ a { color: var(--blue-deep); }
   border-color: #b7def8;
   font-weight: 650;
 }
+.filter-fold { border-top: 1px solid var(--line); padding-top: 8px; }
+.filter-fold summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: .85rem;
+}
+.filter-fold .accounts, .filter-fold .tag-filters { padding-top: 8px; }
+.tg-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: .88rem;
+}
+.tg-toggle input { width: 1.05rem; height: 1.05rem; }
 
-.main {
+.workspace {
+  flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(280px, .85fr);
+  grid-template-columns: 300px minmax(0, 1fr);
   gap: 12px;
 }
-.list-panel, .preview {
+.list-panel, .feed-panel {
+  min-width: 0;
   min-height: 0;
   background: var(--paper);
   border: 1px solid var(--line);
@@ -128,39 +165,56 @@ a { color: var(--blue-deep); }
   flex-direction: column;
   overflow: hidden;
 }
-.list-meta, .pager {
-  display: flex;
+.list-meta, .batch {
+  flex: 0 0 auto;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 8px 10px;
   color: var(--muted);
   font-size: .85rem;
 }
-.list-meta { border-bottom: 1px solid var(--line); }
-.pager { border-top: 1px solid var(--line); justify-content: center; flex-wrap: wrap; }
-.pager .info { min-width: 5.5rem; text-align: center; font-variant-numeric: tabular-nums; }
-.list { overflow: auto; flex: 1; padding: 6px; }
+.list-meta {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.batch { border-bottom: 1px solid var(--line); }
+.batch .btn { padding: 6px 10px; }
+.batch .btn.active { background: var(--blue-soft); color: var(--blue-deep); border-color: #b7def8; font-weight: 650; }
+.btn.danger { color: #9b2c2c; border-color: #f0c9c4; }
+.btn.danger:disabled { opacity: .45; cursor: default; }
+.pick-info { color: var(--muted); font-size: .82rem; }
+
+.list, .feed {
+  overflow: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.list { padding: 4px; }
 .item {
   width: 100%;
   text-align: left;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: start;
-  padding: 10px;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
   border: 1px solid transparent;
-  border-radius: 12px;
+  border-radius: 10px;
   background: transparent;
+  cursor: pointer;
 }
+.item.selecting { grid-template-columns: auto auto minmax(0, 1fr) auto; }
 .item:hover { background: #faf7f2; }
 .item.active { background: var(--blue-soft); border-color: #c5e6fb; }
+.pick { width: 1.05rem; height: 1.05rem; }
 .badge {
   display: inline-block;
-  margin-top: 2px;
-  padding: 2px 6px;
+  padding: 1px 5px;
   border-radius: 6px;
-  font-size: .68rem;
+  font-size: .66rem;
   font-weight: 700;
   letter-spacing: .03em;
   color: #fff;
@@ -171,28 +225,36 @@ a { color: var(--blue-deep); }
 .badge.vid { background: #b7791f; }
 .badge.gh { background: #24292f; }
 .badge.oth { background: #6d5bd0; }
-.item .title {
-  font-weight: 650;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-.item .meta {
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: .8rem;
+.line {
+  min-width: 0;
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
+  align-items: baseline;
+}
+.line .title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 650;
+  font-size: .86rem;
+}
+.line .handle {
+  flex: 0 1 auto;
+  max-width: 46%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: .76rem;
 }
 .item .date {
   color: var(--muted);
-  font-size: .78rem;
+  font-size: .74rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  padding-top: 3px;
 }
 .empty {
   margin: 0;
@@ -200,9 +262,25 @@ a { color: var(--blue-deep); }
   text-align: center;
   color: var(--muted);
 }
-.preview-body { overflow: auto; padding: 14px; flex: 1; }
+.tg-link { font-size: .78rem; font-weight: 650; }
+.item .tg-link { margin-left: 4px; }
 
-.tweet, .summary {
+.feed {
+  padding: 14px 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.card {
+  width: min(720px, 100%);
+  margin: 0 auto;
+  scroll-margin: 8px;
+}
+.card.selected .custom-card {
+  border-color: #9fd0f5;
+  box-shadow: 0 0 0 3px rgba(29, 155, 240, .18);
+}
+.tweet, .summary, .reddit {
   background: #fff;
   border: 1px solid #e6ecf0;
   border-radius: 16px;
@@ -248,12 +326,13 @@ a { color: var(--blue-deep); }
   background: #eff3f4;
 }
 .media .cell { display: block; min-width: 0; min-height: 0; overflow: hidden; background: #e7eef3; }
-.media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.media img { width: 100%; height: 100%; object-fit: cover; display: block; background: #e7eef3; }
+.media img.pending { opacity: 0; }
 .media.n1 { grid-template-columns: 1fr; }
 .media.n1 .cell { width: 100%; aspect-ratio: 4 / 3; max-height: 480px; }
 .media.n1 img { object-position: center; }
-.media.n2 { grid-template-columns: 1fr 1fr; height: 220px; }
-.media.n3, .media.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; height: 320px; }
+.media.n2 { grid-template-columns: 1fr 1fr; height: 240px; }
+.media.n3, .media.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; height: 340px; }
 .media.n3 .cell:first-child { grid-row: 1 / span 2; }
 .cell.failed { display: grid; place-items: center; }
 .cell.failed::after { content: "图片未显示"; color: var(--muted); font-size: 12px; }
@@ -269,6 +348,7 @@ a { color: var(--blue-deep); }
   font-weight: 700;
 }
 .open:hover { background: var(--blue-deep); text-decoration: none; }
+.card .tg-link { display: inline-flex; margin: 8px 0 0 10px; }
 .kicker {
   display: flex;
   flex-wrap: wrap;
@@ -277,14 +357,21 @@ a { color: var(--blue-deep); }
   color: var(--muted);
   font-size: .85rem;
 }
-.sum-title {
+.sum-title, .reddit-title {
   margin: 10px 0 0;
-  font-size: 1.05rem;
-  line-height: 1.45;
-  font-weight: 680;
+  font-size: 1.08rem;
+  line-height: 1.4;
+  font-weight: 720;
   overflow-wrap: anywhere;
 }
+.reddit { border-color: #edeff1; }
+.reddit-mark { background: #ff4500; border-radius: 50%; font-size: 1.05rem; }
+.reddit-title { color: #1a1a1b; }
+.reddit .tweet-body { color: #1a1a1b; }
+.reddit .open { background: #ff4500; }
+.reddit .open:hover { background: #e03d00; }
 .embed-host:empty { display: none; }
+.embed-host:not(:empty) { margin-bottom: 10px; }
 .embed-host .twitter-tweet { margin: 0 auto !important; }
 .embed-host iframe { width: 100%; max-width: 100%; border: 0; display: block; }
 
@@ -308,54 +395,20 @@ a { color: var(--blue-deep); }
 .back:hover { border-color: #cfc5b8; }
 .preview-label { color: var(--muted); font-size: .85rem; }
 
-.reddit {
-  background: #fff;
-  border: 1px solid #edeff1;
-  border-radius: 16px;
-  padding: 14px 14px 12px;
-}
-.reddit-mark {
-  background: #ff4500;
-  border-radius: 50%;
-  font-size: 1.05rem;
-}
-.reddit-title {
-  margin: 12px 0 0;
-  font-size: 1.12rem;
-  line-height: 1.35;
-  font-weight: 750;
-  color: #1a1a1b;
-  overflow-wrap: anywhere;
-}
-.reddit .tweet-body { color: #1a1a1b; }
-.reddit .open { background: #ff4500; }
-.reddit .open:hover { background: #e03d00; }
-
-.tg-toggle {
+.pager {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  color: var(--muted);
-  font-size: .88rem;
-}
-.tg-toggle input { width: 1.05rem; height: 1.05rem; }
-.tg-link { font-size: .82rem; font-weight: 650; }
-.preview .tg-link { display: inline-flex; margin: 8px 0 0 10px; }
-.batch {
-  display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
 }
-.batch .btn, .page-form .btn { padding: 6px 10px; }
-.batch .btn.active { background: var(--blue-soft); color: var(--blue-deep); border-color: #b7def8; font-weight: 650; }
-.btn.danger { color: #9b2c2c; border-color: #f0c9c4; }
-.btn.danger:disabled { opacity: .45; cursor: default; }
-.pick { width: 1.15rem; height: 1.15rem; margin-top: 3px; }
-.item { cursor: pointer; }
-.item.selecting { grid-template-columns: auto auto minmax(0, 1fr) auto; }
+.pager .info { min-width: 4.5rem; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); }
 .page-form { display: inline-flex; align-items: center; gap: 6px; }
 .page-form input {
   width: 4.4rem;
@@ -364,33 +417,61 @@ a { color: var(--blue-deep); }
   padding: 8px 10px;
   background: #fff;
 }
-.pick-info { color: var(--muted); font-size: .82rem; }
+.page-form .btn, .pager > .btn { padding: 8px 12px; }
+
+dialog {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px 16px 14px;
+  max-width: min(520px, calc(100vw - 24px));
+  background: var(--paper);
+  color: var(--ink);
+}
+dialog::backdrop { background: rgba(28, 25, 22, .35); }
+.admin-form { display: grid; gap: 10px; }
+.admin-form h2 { margin: 0; font-size: 1.08rem; }
+.admin-form p, .admin-form li { margin: 0; color: var(--muted); font-size: .88rem; }
+.admin-form ol { margin: 0; padding-left: 1.2rem; display: grid; gap: 4px; }
+.admin-form input { width: 100%; }
+#adminMsg { min-height: 1.2em; color: var(--ink); }
 
 @media (max-width: 899px) {
-  body { overflow: hidden; }
   .search-row { grid-template-columns: 1fr 1fr; }
   .search { grid-column: 1 / -1; }
-  .accounts, .tag-filters { max-height: 42px; }
-  .batch { padding: 6px 10px; }
+  .workspace { grid-template-columns: 1fr; }
+  .feed-panel { display: none; }
   .pager { gap: 4px; padding: 6px 8px; }
   .pager .btn, .page-form .btn { padding: 6px 8px; }
   .page-form { gap: 4px; }
   .page-form input { width: 3.2rem; padding: 6px 8px; }
-  .main { grid-template-columns: 1fr; }
-  .list, .preview-body { overscroll-behavior: contain; }
-  .preview { display: none; }
-  body.preview-open .preview {
+  .media.n2 { height: 180px; }
+  .media.n3, .media.n4 { height: 260px; }
+  body.preview-open .header,
+  body.preview-open .toolbar,
+  body.preview-open .notice,
+  body.preview-open .list-panel { display: none; }
+  body.preview-open .feed-panel {
     display: flex;
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    left: 0;
+    bottom: calc(58px + env(safe-area-inset-bottom));
     z-index: 40;
     border: 0;
     border-radius: 0;
-    max-width: none;
   }
   body.preview-open .preview-bar { display: flex; }
-  .media.n2 { height: 180px; }
-  .media.n3, .media.n4 { height: 260px; }
+  body.preview-open .pager {
+    position: fixed;
+    z-index: 41;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    border-radius: 0;
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  body.preview-open .feed { padding-bottom: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto !important; }
@@ -399,12 +480,18 @@ a { color: var(--blue-deep); }
 </head>
 <body>
 <div class="app">
-  <header class="header">
-    <h1>白夜国书签</h1>
-    <p class="sub" id="sub"></p>
+  <header class="header" id="header">
+    <div class="topbar">
+      <div>
+        <h1>白夜国书签</h1>
+        <p class="sub" id="sub"></p>
+      </div>
+      <button class="btn" id="adminBtn" type="button">管理员</button>
+    </div>
   </header>
+  <p class="notice" id="notice" hidden></p>
 
-  <section class="toolbar">
+  <section class="toolbar" id="toolbar">
     <div class="search-row">
       <input class="search" id="q" type="search" placeholder="搜索链接、正文、账号或标签" aria-label="搜索" autocomplete="off" />
       <select class="select" id="sort" aria-label="排序">
@@ -421,48 +508,78 @@ a { color: var(--blue-deep); }
       <button type="button" class="chip" data-c="gh">GitHub</button>
       <button type="button" class="chip" data-c="oth">其他</button>
     </div>
-    <div class="accounts" id="accounts" hidden></div>
-    <div class="tag-filters" id="tagFilters" hidden></div>
     <label class="tg-toggle"><input type="checkbox" id="showTg">显示 Telegram 原消息</label>
+    <div class="active-filters" id="activeFilters" hidden></div>
+    <details class="filter-fold" id="accountFold">
+      <summary id="accountSummary">账号</summary>
+      <div class="accounts" id="accounts"></div>
+    </details>
+    <details class="filter-fold" id="tagFold">
+      <summary id="tagSummary">标签</summary>
+      <div class="tag-filters" id="tagFilters"></div>
+    </details>
   </section>
 
-  <div class="main">
-    <section class="list-panel">
-      <div class="list-meta">
-        <span id="resultInfo">加载中</span>
-        <span id="pageInfo"></span>
-      </div>
+  <div class="workspace">
+    <section class="list-panel" id="listPanel">
+      <div class="list-meta"><span id="resultInfo">加载中</span></div>
       <div class="batch">
         <button class="btn" id="selectModeBtn" type="button" aria-pressed="false">多选</button>
         <button class="btn" id="selectPageBtn" type="button" hidden>本页全选</button>
         <button class="btn" id="clearPickBtn" type="button" hidden>清除选择</button>
-        <button class="btn danger" id="deleteBtn" type="button" hidden>批量删除</button>
+        <button class="btn danger" id="deleteBtn" type="button" hidden>本机隐藏</button>
+        <button class="btn" id="localHideBtn" type="button" hidden>仅本机隐藏</button>
         <button class="btn" id="exportBtn" type="button" hidden>导出已隐藏</button>
+        <button class="btn" id="restoreLocalBtn" type="button" hidden>恢复本机隐藏</button>
+        <button class="btn" id="restoreRepoBtn" type="button" hidden>恢复到仓库</button>
         <span class="pick-info" id="pickInfo"></span>
       </div>
-      <div class="list" id="list" role="listbox" aria-label="书签"><p class="empty">加载中</p></div>
-      <div class="pager">
-        <button class="btn" id="prevBtn" type="button" disabled>上一页</button>
-        <form id="pageForm" class="page-form" novalidate>
-          <input id="pageInput" type="number" min="1" step="1" inputmode="numeric" aria-label="页码" />
-          <span class="info" id="pageMax">/ 1</span>
-          <button class="btn" type="submit">跳转</button>
-        </form>
-        <button class="btn" id="nextBtn" type="button" disabled>下一页</button>
-      </div>
+      <div class="list" id="list" role="list" aria-label="本页书签"><p class="empty">加载中</p></div>
     </section>
-    <aside class="preview" id="preview" aria-label="预览">
+    <section class="feed-panel" id="feedPanel" aria-label="本页卡片">
       <div class="preview-bar">
         <button class="back" id="backBtn" type="button">返回</button>
-        <span class="preview-label">预览</span>
+        <span class="preview-label">本页卡片</span>
       </div>
-      <div class="preview-body" id="previewBody">
-        <p class="empty">选择一条</p>
-      </div>
-    </aside>
+      <div class="feed" id="feed"><p class="empty">加载中</p></div>
+    </section>
+  </div>
+
+  <div class="pager" id="pager">
+    <button class="btn" id="prevBtn" type="button" disabled>上一页</button>
+    <form id="pageForm" class="page-form" novalidate>
+      <input id="pageInput" type="number" min="1" step="1" inputmode="numeric" aria-label="页码" />
+      <span class="info" id="pageMax">/ 1</span>
+      <button class="btn" type="submit">跳转</button>
+    </form>
+    <button class="btn" id="nextBtn" type="button" disabled>下一页</button>
   </div>
 </div>
+
+<dialog id="adminDialog" aria-labelledby="adminTitle">
+  <form id="adminForm" class="admin-form">
+    <h2 id="adminTitle">管理员</h2>
+    <p>用 GitHub 细粒度个人访问令牌登录，才能改仓库 <strong>wh7/byakuyakoku</strong> 的 master。令牌只放在这个浏览器的 localStorage（键 <code>byaku.pat</code>），不会写入 git。退出登录会从本机删掉。OAuth 应用可以以后再加。</p>
+    <ol>
+      <li>GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token。</li>
+      <li>Resource owner 选仓库所有者的账号，Repository access 只勾选 byakuyakoku。</li>
+      <li>Repository permissions 里把 Contents 设为 Read and write。</li>
+      <li>生成后粘贴到下面。不要提交到仓库，也不要发给别人。不用时在 GitHub 上撤销。</li>
+    </ol>
+    <p>登录后，「从仓库删除」会同时更新 <code>data/bookmarks.jsonl</code> 和 <code>bookmarks.db</code>，提交前会再确认。未登录时，删除只是本机隐藏。登录期间不加载 Twitter 官方嵌入脚本，避免第三方脚本读到令牌；卡片仍用本站的正文和图片。</p>
+    <label>GitHub PAT
+      <input id="patInput" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="github_pat_…" />
+    </label>
+    <div class="admin-actions">
+      <button class="btn" id="loginBtn" type="submit">登录</button>
+      <button class="btn" id="logoutBtn" type="button">退出</button>
+      <button class="btn" id="adminClose" type="button">关闭</button>
+    </div>
+    <p id="adminMsg"></p>
+  </form>
+</dialog>
 <script src="vendor/sql.js/sql-wasm.js"></script>
+<script src="vendor/db_build.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

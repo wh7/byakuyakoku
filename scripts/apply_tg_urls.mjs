@@ -13,6 +13,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { itemFromSqlRow, jsonlPath, writeItems } from './jsonl.mjs';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -106,6 +107,11 @@ for (const row of rows) {
 db.run('COMMIT');
 update.free();
 db.run('VACUUM');
+const dump = db.prepare('SELECT id, u, c, d, t, s, a, an, tx, m, tg, tg_url FROM items ORDER BY id');
+const dumped = [];
+while (dump.step()) dumped.push(itemFromSqlRow(dump.getAsObject()));
+dump.free();
+writeItems(jsonlPath, dumped);
 const bytes = db.export();
 db.close();
 fs.writeFileSync(dbPath, Buffer.from(bytes));

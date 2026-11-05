@@ -1,8 +1,15 @@
 (function () {
   const PAGE_SIZE = 40;
+  const REPO = 'wh7/byakuyakoku';
   const CAT = { all: '全部', x: 'X', art: '文章', vid: '视频', gh: 'GitHub', oth: '其他' };
   const CAT_ORDER = ['all', 'x', 'art', 'vid', 'gh', 'oth'];
   const AVATAR_COLORS = ['#1d9bf0', '#5b6ee1', '#d15b8a', '#c47d12', '#1f8a5b', '#7a6a58'];
+  const HIDDEN_KEY = 'byaku.hidden';
+  const TG_KEY = 'byaku.showTg';
+  const PAT_KEY = 'byaku.pat';
+  const TRASH_KEY = 'byaku.trash';
+  const ROW_SQL = `id, u, c, d, t, s, a, an, tx, m, tg_url,
+    CASE WHEN m IS NOT NULL AND m != '' AND m != '[]' THEN 1 ELSE 0 END AS has_m`;
 
   const state = {
     q: '',
@@ -16,6 +23,7 @@
     showTg: false,
     selectMode: false,
   };
+  const session = { login: '', authError: '' };
 
   const el = {
     q: document.getElementById('q'),
@@ -23,9 +31,16 @@
     cats: document.getElementById('cats'),
     accounts: document.getElementById('accounts'),
     tagFilters: document.getElementById('tagFilters'),
+    accountFold: document.getElementById('accountFold'),
+    tagFold: document.getElementById('tagFold'),
+    accountSummary: document.getElementById('accountSummary'),
+    tagSummary: document.getElementById('tagSummary'),
+    activeFilters: document.getElementById('activeFilters'),
     list: document.getElementById('list'),
+    feed: document.getElementById('feed'),
+    feedPanel: document.getElementById('feedPanel'),
+    listPanel: document.getElementById('listPanel'),
     resultInfo: document.getElementById('resultInfo'),
-    pageInfo: document.getElementById('pageInfo'),
     pageForm: document.getElementById('pageForm'),
     pageInput: document.getElementById('pageInput'),
     pageMax: document.getElementById('pageMax'),
@@ -36,27 +51,41 @@
     selectPageBtn: document.getElementById('selectPageBtn'),
     clearPickBtn: document.getElementById('clearPickBtn'),
     deleteBtn: document.getElementById('deleteBtn'),
+    localHideBtn: document.getElementById('localHideBtn'),
     exportBtn: document.getElementById('exportBtn'),
+    restoreLocalBtn: document.getElementById('restoreLocalBtn'),
+    restoreRepoBtn: document.getElementById('restoreRepoBtn'),
     pickInfo: document.getElementById('pickInfo'),
-    preview: document.getElementById('preview'),
-    previewBody: document.getElementById('previewBody'),
     backBtn: document.getElementById('backBtn'),
     clearBtn: document.getElementById('clearBtn'),
     sub: document.getElementById('sub'),
+    notice: document.getElementById('notice'),
+    header: document.getElementById('header'),
+    toolbar: document.getElementById('toolbar'),
+    adminBtn: document.getElementById('adminBtn'),
+    adminDialog: document.getElementById('adminDialog'),
+    adminForm: document.getElementById('adminForm'),
+    patInput: document.getElementById('patInput'),
+    loginBtn: document.getElementById('loginBtn'),
+    logoutBtn: document.getElementById('logoutBtn'),
+    adminClose: document.getElementById('adminClose'),
+    adminMsg: document.getElementById('adminMsg'),
   };
 
   let db = null;
+  let SQLNS = null;
   let topAccounts = [];
   let topTags = [];
   let previewToken = 0;
   let widgetsPromise = null;
   let qTimer = 0;
   let listScroll = 0;
+  let busy = false;
   const narrowMq = window.matchMedia('(max-width: 899px)');
-  const HIDDEN_KEY = 'byaku.hidden';
-  const TG_KEY = 'byaku.showTg';
   const hidden = new Set();
   const picked = new Set();
+
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
   function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, (ch) => ({
@@ -80,6 +109,7 @@
   function withName(raw, name) {
     try {
       const u = new URL(raw);
+      if (u.hostname !== 'pbs.twimg.com') return raw;
       if (u.searchParams.get('name') !== 'small') return raw;
       u.searchParams.set('name', name);
       return u.toString();
@@ -88,14 +118,64 @@
     }
   }
 
+  function safeSrc(url) {
+    if (typeof url !== 'string' || !url || url.includes('..') || url.includes('\\')) return '';
+    if (url.startsWith('media/')) return url;
+    try {
+      const u = new URL(url);
+      if (u.protocol === 'https:' || u.protocol === 'http:') return url;
+    } catch {
+      return '';
+    }
+    return '';
+  }
+
   function parseMedia(raw) {
     if (!raw) return [];
+    let arr;
     try {
-      const arr = JSON.parse(raw);
-      return Array.isArray(arr) ? arr.filter((u) => typeof u === 'string' && u) : [];
+      arr = JSON.parse(raw);
     } catch {
       return [];
     }
+    if (!Array.isArray(arr)) return [];
+    const out = [];
+    for (const item of arr) {
+      if (typeof item === 'string') {
+        const src = safeSrc(item);
+        if (!src) continue;
+        out.push({ src, remote: src.startsWith('media/') ? '' : src });
+      } else if (item && typeof item === 'object') {
+        const src = safeSrc(typeof item.src === 'string' ? item.src : '');
+        const remote = safeSrc(typeof item.remote === 'string' ? item.remote : '');
+        const show = src || remote;
+        if (show) out.push({ src: show, remote: remote && remote.startsWith('http') ? remote : '' });
+      }
+    }
+    return out;
+  }
+
+  function mediaChain(entry) {
+    const chain = [];
+    const push = (url) => {
+      const src = safeSrc(url);
+      if (src && !chain.includes(src)) chain.push(src);
+    };
+    push(entry.src);
+    push(entry.remote);
+    const remote = entry.remote || (String(entry.src || '').startsWith('http') ? entry.src : '');
+    if (/^https?:\/\/pbs\.twimg\.com\//i.test(remote)) {
+      push(withName(remote, 'small'));
+      push(withName(remote, 'large'));
+    }
+    return chain;
+  }
+
+  function mediaHref(entry, chain) {
+    const remote = (entry.remote && entry.remote.startsWith('http') && entry.remote)
+      || chain.find((url) => url.startsWith('http'))
+      || chain[0];
+    return withName(remote, 'orig');
   }
 
   function initials(name, handle) {
@@ -201,6 +281,36 @@
     localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden]));
   }
 
+  function loadTrash() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(TRASH_KEY) || '[]');
+      return Array.isArray(arr) ? arr.filter((line) => typeof line === 'string' && line.trim()) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function rememberTrash(lines) {
+    const next = [];
+    let size = 0;
+    for (const line of [...lines, ...loadTrash()]) {
+      if (typeof line !== 'string' || !line.trim() || next.includes(line)) continue;
+      if (size + line.length > 1800000 || next.length >= 300) break;
+      next.push(line);
+      size += line.length;
+    }
+    localStorage.setItem(TRASH_KEY, JSON.stringify(next));
+  }
+
+  function forgetTrash(lines) {
+    const drop = new Set(lines);
+    localStorage.setItem(TRASH_KEY, JSON.stringify(loadTrash().filter((line) => !drop.has(line))));
+  }
+
+  function tokenNow() {
+    return localStorage.getItem(PAT_KEY) || '';
+  }
+
   function tgAnchor(url) {
     if (!state.showTg || !url) return '';
     return `<a class="tg-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Telegram 原消息</a>`;
@@ -251,19 +361,61 @@
     history[mode === 'push' ? 'pushState' : 'replaceState'](null, '', next);
   }
 
+  function showPlainNotice(text) {
+    el.notice.hidden = !text;
+    el.notice.textContent = text || '';
+  }
+
+  function showCommit(sha, verb) {
+    el.notice.hidden = false;
+    el.notice.replaceChildren();
+    el.notice.append(`${verb} `);
+    if (/^[0-9a-f]{7,40}$/i.test(sha)) {
+      const link = document.createElement('a');
+      link.href = `https://github.com/${REPO}/commit/${sha}`;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = sha.slice(0, 7);
+      el.notice.append(link);
+    } else {
+      el.notice.append(String(sha || ''));
+    }
+    el.notice.append('。Pages 可能要一两分钟才更新。');
+  }
+
+  function renderSub() {
+    if (!db) return;
+    const visible = all(`SELECT COUNT(*) AS n FROM items WHERE ${hiddenClause() || '1=1'}`)[0].n;
+    let auth = '未登录，删除只保存在本机';
+    if (session.login) auth = `已登录 ${session.login}，删除会提交到仓库`;
+    else if (session.authError) auth = session.authError;
+    el.sub.textContent = `${visible} 条 · ${auth}`;
+  }
+
   function renderBatch() {
     const on = state.selectMode;
+    const signed = Boolean(session.login);
     el.selectModeBtn.classList.toggle('active', on);
     el.selectModeBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
     el.selectModeBtn.textContent = on ? '完成' : '多选';
     el.selectPageBtn.hidden = !on;
     el.clearPickBtn.hidden = !on;
     el.deleteBtn.hidden = !on;
-    el.deleteBtn.disabled = picked.size === 0;
+    el.deleteBtn.disabled = busy || picked.size === 0;
+    el.deleteBtn.textContent = signed ? '从仓库删除' : '本机隐藏';
+    el.localHideBtn.hidden = !on || !signed;
+    el.localHideBtn.disabled = busy || picked.size === 0;
     el.exportBtn.hidden = hidden.size === 0;
+    el.restoreLocalBtn.hidden = hidden.size === 0;
+    const trash = loadTrash().length;
+    el.restoreRepoBtn.hidden = !signed || trash === 0;
+    el.restoreRepoBtn.disabled = busy;
+    el.restoreRepoBtn.textContent = trash ? `恢复到仓库 (${trash})` : '恢复到仓库';
     const bits = [];
     if (on) bits.push(`已选 ${picked.size}`);
     if (hidden.size) bits.push(`本机已隐藏 ${hidden.size}`);
+    if (signed) bits.push('提交到 master');
+    else bits.push('未登录，只改本机');
     el.pickInfo.textContent = bits.join(' · ');
   }
 
@@ -273,9 +425,8 @@
     topAccounts = all(
       `SELECT a, COUNT(*) AS n FROM items WHERE c = 'x' AND a != ''${where} GROUP BY a ORDER BY n DESC, a LIMIT 24`
     );
-    topTags = all(
-      `SELECT tag, COUNT(*) AS n FROM item_tags ${hide ? `WHERE item_id NOT IN (${[...hidden].filter((n) => Number.isInteger(n) && n > 0).join(',')})` : ''} GROUP BY tag ORDER BY n DESC, tag LIMIT 36`
-    );
+    const tagWhere = hide ? `WHERE item_id NOT IN (${[...hidden].filter((n) => Number.isInteger(n) && n > 0).join(',')})` : '';
+    topTags = all(`SELECT tag, COUNT(*) AS n FROM item_tags ${tagWhere} GROUP BY tag ORDER BY n DESC, tag LIMIT 36`);
     el.accounts.innerHTML = '';
     el.tagFilters.innerHTML = '';
   }
@@ -332,9 +483,13 @@
   }
 
   function listTitle(row) {
-    if (row.s) return row.s;
-    if (row.a) return `@${row.a}`;
-    return row.u;
+    const raw = row.s || (row.a ? `${parseReddit(row.u) ? 'u/' : '@'}${row.a}` : '') || row.u;
+    return String(raw).replace(/\s+/g, ' ').trim();
+  }
+
+  function listHandle(row) {
+    if (row.a) return `${parseReddit(row.u) ? 'u/' : '@'}${row.a}`;
+    return row.d || '';
   }
 
   function renderCats(counts) {
@@ -347,7 +502,8 @@
 
   function renderAccounts() {
     const show = state.cat === 'all' || state.cat === 'x';
-    el.accounts.hidden = !show;
+    el.accountFold.hidden = !show;
+    el.accountSummary.textContent = state.account ? `账号 · @${state.account}` : '账号';
     if (!show) return;
     if (!el.accounts.childElementCount) {
       el.accounts.innerHTML = [
@@ -363,7 +519,7 @@
   }
 
   function renderTagFilters() {
-    el.tagFilters.hidden = false;
+    el.tagSummary.textContent = state.tag ? `标签 · ${state.tag}` : '标签';
     if (!el.tagFilters.childElementCount) {
       el.tagFilters.innerHTML = [
         `<button type="button" class="tag-chip" data-tg="">全部标签</button>`,
@@ -377,48 +533,62 @@
     }
   }
 
-  function renderList(rows, total, maxPage) {
-    el.resultInfo.textContent = `${total} 条`;
-    el.pageInfo.textContent = `${state.page} / ${maxPage}`;
-    el.pageMax.textContent = `/ ${maxPage}`;
+  function renderActiveFilters() {
+    const bits = [];
+    if (state.account) {
+      bits.push(`<button type="button" class="acc active" data-clear="account">@${esc(state.account)} ×</button>`);
+    }
+    if (state.tag) {
+      bits.push(`<button type="button" class="tag-chip active" data-clear="tag">${esc(state.tag)} ×</button>`);
+    }
+    el.activeFilters.innerHTML = bits.join('');
+    el.activeFilters.hidden = bits.length === 0;
+  }
+
+  function renderList(rows, total) {
+    el.resultInfo.textContent = `${total} 条 · 第 ${state.page} / ${state.maxPage} 页`;
+    el.pageMax.textContent = `/ ${state.maxPage}`;
     el.pageInput.value = String(state.page);
-    el.pageInput.max = String(maxPage);
+    el.pageInput.max = String(state.maxPage);
     el.prevBtn.disabled = state.page <= 1;
-    el.nextBtn.disabled = state.page >= maxPage;
+    el.nextBtn.disabled = state.page >= state.maxPage;
     if (!rows.length) {
       el.list.innerHTML = '<p class="empty">没有匹配</p>';
       return;
     }
     el.list.innerHTML = rows.map((row) => {
-      const active = row.id === state.selectedId ? ' active' : '';
-      const bits = [];
-      if (row.d) bits.push(esc(row.d));
-      if (row.a) bits.push(`${parseReddit(row.u) ? 'u/' : '@'}${esc(row.a)}`);
-      if (row.has_m) bits.push('图');
+      const on = row.id === state.selectedId;
       const title = listTitle(row);
+      const handle = listHandle(row);
       const pick = state.selectMode
         ? `<input class="pick" type="checkbox" aria-label="选择" ${picked.has(row.id) ? 'checked' : ''}>`
         : '';
-      const tg = state.showTg && row.tg_url ? `<span>${tgAnchor(row.tg_url, false)}</span>` : '';
-      return `<div class="item${active}${state.selectMode ? ' selecting' : ''}" role="option" tabindex="0" data-id="${row.id}" aria-selected="${row.id === state.selectedId}">
+      const tg = state.showTg && row.tg_url ? tgAnchor(row.tg_url) : '';
+      return `<div class="item${on ? ' active' : ''}${state.selectMode ? ' selecting' : ''}" role="listitem" tabindex="0" data-id="${row.id}" aria-current="${on ? 'true' : 'false'}" title="${esc(title)}">
         ${pick}
         <span class="badge ${esc(row.c)}">${CAT[row.c] || esc(row.c)}</span>
-        <span>
+        <span class="line">
           <span class="title">${esc(title)}</span>
-          <span class="meta">${bits.map((b) => `<span>${b}</span>`).join('')}${tg}</span>
+          ${handle ? `<span class="handle">${esc(handle)}</span>` : ''}
+          ${tg}
         </span>
         <span class="date">${esc((row.t || '').slice(0, 10))}</span>
       </div>`;
     }).join('');
   }
 
-  function mediaGrid(urls) {
-    if (!urls.length) return '';
-    const n = urls.length;
-    const cells = urls.map((raw) => {
-      const src = withName(raw, 'large');
-      const href = withName(raw, 'orig');
-      return `<a class="cell" href="${esc(href)}" target="_blank" rel="noopener noreferrer" aria-label="查看大图"><img src="${esc(src)}" data-raw="${esc(raw)}" alt="" referrerpolicy="no-referrer" decoding="async"></a>`;
+  function mediaGrid(entries, eager) {
+    const ready = [];
+    for (const entry of entries) {
+      const chain = mediaChain(entry);
+      if (!chain.length) continue;
+      ready.push({ chain, href: mediaHref(entry, chain) });
+    }
+    if (!ready.length) return '';
+    const n = ready.length;
+    const cells = ready.map((item) => {
+      const loading = eager ? 'eager' : 'lazy';
+      return `<a class="cell" href="${esc(item.href)}" target="_blank" rel="noopener noreferrer" aria-label="查看大图"><img class="pending" src="${esc(item.chain[0])}" data-chain="${esc(JSON.stringify(item.chain))}" alt="" referrerpolicy="no-referrer" decoding="async" loading="${loading}"></a>`;
     }).join('');
     return `<div class="media n${n}">${cells}</div>`;
   }
@@ -431,23 +601,39 @@
   }
 
   function bindImages(root) {
-    for (const img of root.querySelectorAll('img')) {
-      img.addEventListener('load', () => fitSingle(img));
-      if (img.complete) fitSingle(img);
-      img.addEventListener('error', () => {
-        const original = img.getAttribute('data-raw');
-        if (original && img.dataset.tried !== '1' && img.src !== original) {
-          img.dataset.tried = '1';
-          img.src = original;
+    for (const img of root.querySelectorAll('img[data-chain]')) {
+      let chain = [];
+      try { chain = JSON.parse(img.dataset.chain); } catch { chain = []; }
+      let step = 0;
+      const cell = img.parentElement;
+      const fail = () => {
+        step += 1;
+        if (step < chain.length) {
+          img.classList.add('pending');
+          img.src = chain[step];
           return;
         }
         img.classList.add('broken');
-        if (img.parentElement) img.parentElement.classList.add('failed');
+        if (cell) cell.classList.add('failed');
+      };
+      img.addEventListener('load', () => {
+        img.classList.remove('pending');
+        if (cell) cell.classList.remove('failed');
+        fitSingle(img);
       });
+      img.addEventListener('error', fail);
+      if (img.complete) {
+        if (img.naturalWidth) {
+          img.classList.remove('pending');
+          fitSingle(img);
+        } else {
+          fail();
+        }
+      }
     }
   }
 
-  function mountRedditEmbed(pageUrl, host, token) {
+  function mountRedditEmbed(pageUrl, host, token, card) {
     let embedPath = '';
     try {
       const url = new URL(pageUrl);
@@ -483,7 +669,7 @@
       const height = Number(data.data);
       if (token !== previewToken || !(height > 24)) return;
       iframe.style.height = `${Math.round(height)}px`;
-      const custom = document.getElementById('customCard');
+      const custom = card.querySelector('.custom-card');
       if (custom) custom.hidden = true;
       stop();
     }
@@ -496,6 +682,7 @@
   }
 
   function loadWidgets() {
+    if (tokenNow()) return Promise.reject(new Error('token'));
     if (window.twttr && window.twttr.widgets) return Promise.resolve(window.twttr);
     if (!widgetsPromise) {
       widgetsPromise = new Promise((resolve, reject) => {
@@ -519,7 +706,8 @@
     return widgetsPromise;
   }
 
-  async function mountEmbed(status, host, token) {
+  async function mountEmbed(status, host, token, card) {
+    if (tokenNow()) return;
     let tw;
     try {
       tw = await loadWidgets();
@@ -527,9 +715,9 @@
       return;
     }
     if (token !== previewToken || !tw || !tw.widgets) return;
-    let card = null;
+    let node = null;
     try {
-      card = await tw.widgets.createTweet(status, host, {
+      node = await tw.widgets.createTweet(status, host, {
         theme: 'light',
         dnt: true,
         conversation: 'none',
@@ -538,44 +726,37 @@
     } catch {
       return;
     }
-    if (card) await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (node) await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     if (token !== previewToken) {
       host.replaceChildren();
       return;
     }
-    const height = Math.max(card ? card.offsetHeight : 0, host.offsetHeight);
-    if (card && height > 24) {
-      const custom = document.getElementById('customCard');
+    const height = Math.max(node ? node.offsetHeight : 0, host.offsetHeight);
+    if (node && height > 24) {
+      const custom = card.querySelector('.custom-card');
       if (custom) custom.hidden = true;
       return;
     }
     if (!host.querySelector('iframe')) host.replaceChildren();
   }
 
-  function renderPreview(id) {
-    const token = ++previewToken;
-    if (!id || hidden.has(id)) {
-      el.previewBody.innerHTML = '<p class="empty">选择一条</p>';
-      return;
-    }
-    const it = all(
-      'SELECT id, u, c, d, t, s, a, an, tx, m, tg_url FROM items WHERE id = ?',
-      [id]
-    )[0];
-    if (!it) {
-      el.previewBody.innerHTML = '<p class="empty">选择一条</p>';
-      return;
-    }
+  function cardShell(it, kind, inner) {
+    const selected = it.id === state.selectedId ? ' selected' : '';
+    const embed = kind === 'link' ? '' : '<div class="embed-host"></div>';
+    return `<article class="card${selected}" data-id="${it.id}" data-kind="${kind}" data-url="${esc(it.u)}">${embed}${inner}</article>`;
+  }
+
+  function renderCard(it, index) {
     const media = parseMedia(it.m);
+    const eager = index < 2;
     if (it.c === 'x') {
       const handle = it.a ? `@${it.a}` : '';
       const name = it.an || handle || 'X';
       const mark = initials(it.an, it.a);
       const when = timeLabel(it.t);
       const body = it.tx || it.s || '';
-      el.previewBody.innerHTML = `
-        <div class="embed-host" id="embedHost"></div>
-        <article class="tweet" id="customCard">
+      return cardShell(it, 'x', `
+        <div class="tweet custom-card">
           <div class="tweet-h">
             <div class="avatar" style="background:${avatarColor(it.a || name)}" aria-hidden="true">${esc(mark)}</div>
             <div class="who">
@@ -585,14 +766,10 @@
             </div>
           </div>
           ${body ? `<div class="tweet-body">${linkify(body)}</div>` : ''}
-          ${mediaGrid(media)}
+          ${mediaGrid(media, eager)}
           <a class="open" href="${esc(it.u)}" target="_blank" rel="noopener noreferrer">在 X 打开</a>
-          ${tgAnchor(it.tg_url, true)}
-        </article>`;
-      bindImages(el.previewBody);
-      const sid = statusId(it.u);
-      if (sid) mountEmbed(sid, document.getElementById('embedHost'), token);
-      return;
+          ${tgAnchor(it.tg_url)}
+        </div>`);
     }
     const reddit = parseReddit(it.u);
     if (reddit) {
@@ -602,9 +779,8 @@
       const title = it.s || it.u;
       const body = (it.tx || '').trim();
       const showBody = body && body !== title;
-      el.previewBody.innerHTML = `
-        <div class="embed-host" id="embedHost"></div>
-        <article class="reddit" id="customCard">
+      return cardShell(it, 'reddit', `
+        <div class="reddit custom-card">
           <div class="tweet-h">
             <div class="avatar reddit-mark" aria-hidden="true">R</div>
             <div class="who">
@@ -615,28 +791,80 @@
           </div>
           <h2 class="reddit-title">${esc(title)}</h2>
           ${showBody ? `<div class="tweet-body">${linkify(body)}</div>` : ''}
-          ${mediaGrid(media)}
+          ${mediaGrid(media, eager)}
           <a class="open" href="${esc(it.u)}" target="_blank" rel="noopener noreferrer">在 Reddit 打开</a>
-          ${tgAnchor(it.tg_url, true)}
-        </article>`;
-      bindImages(el.previewBody);
-      mountRedditEmbed(it.u, document.getElementById('embedHost'), token);
-      return;
+          ${tgAnchor(it.tg_url)}
+        </div>`);
     }
     const title = it.s || it.u;
-    el.previewBody.innerHTML = `
-      <article class="summary">
+    return cardShell(it, 'link', `
+      <div class="summary custom-card">
         <div class="kicker">
           <span class="badge ${esc(it.c)}">${CAT[it.c] || esc(it.c)}</span>
           ${it.d ? `<span>${esc(it.d)}</span>` : ''}
           ${it.t ? `<span class="when">${esc(it.t.replace('T', ' ').slice(0, 16))}</span>` : ''}
         </div>
         <h2 class="sum-title">${esc(title)}</h2>
-        ${mediaGrid(media)}
+        ${mediaGrid(media, eager)}
         <a class="open" href="${esc(it.u)}" target="_blank" rel="noopener noreferrer">打开链接</a>
-        ${tgAnchor(it.tg_url, true)}
-      </article>`;
-    bindImages(el.previewBody);
+        ${tgAnchor(it.tg_url)}
+      </div>`);
+  }
+
+  function renderFeed(rows) {
+    if (!rows.length) {
+      el.feed.innerHTML = '<p class="empty">没有匹配</p>';
+      return;
+    }
+    el.feed.innerHTML = rows.map((row, index) => renderCard(row, index)).join('');
+    bindImages(el.feed);
+  }
+
+  function markSelected() {
+    for (const node of el.list.querySelectorAll('.item')) {
+      const on = Number(node.dataset.id) === state.selectedId;
+      node.classList.toggle('active', on);
+      node.setAttribute('aria-current', on ? 'true' : 'false');
+    }
+    for (const card of el.feed.querySelectorAll('.card')) {
+      card.classList.toggle('selected', Number(card.dataset.id) === state.selectedId);
+    }
+  }
+
+  function scrollCardIntoView() {
+    const card = el.feed.querySelector(`.card[data-id="${state.selectedId}"]`);
+    if (card) card.scrollIntoView({ block: 'start' });
+  }
+
+  function mountSelectedEmbed() {
+    const token = ++previewToken;
+    const card = el.feed.querySelector(`.card[data-id="${state.selectedId}"]`);
+    if (!card) return;
+    const host = card.querySelector('.embed-host');
+    if (!host || host.dataset.armed === '1') return;
+    host.dataset.armed = '1';
+    if (card.dataset.kind === 'x') {
+      const sid = statusId(card.dataset.url);
+      if (sid) mountEmbed(sid, host, token, card);
+    } else if (card.dataset.kind === 'reddit') {
+      mountRedditEmbed(card.dataset.url, host, token, card);
+    }
+  }
+
+  function revealSelectedPage() {
+    const params = new URLSearchParams(location.search);
+    if (params.has('p') || !state.selectedId || hidden.has(state.selectedId)) return;
+    const row = all('SELECT t, id FROM items WHERE id = ?', [state.selectedId])[0];
+    if (!row) return;
+    const f = filters(true);
+    const cmp = state.sort === 'oldest'
+      ? '(t < ? OR (t = ? AND id < ?))'
+      : '(t > ? OR (t = ? AND id > ?))';
+    const before = all(
+      `SELECT COUNT(*) AS n FROM items WHERE ${f.sql} AND ${cmp}`,
+      f.params.concat([row.t, row.t, row.id])
+    )[0].n;
+    state.page = Math.floor(before / PAGE_SIZE) + 1;
   }
 
   function refresh(opts = {}) {
@@ -645,10 +873,8 @@
     state.sort = el.sort.value === 'oldest' ? 'oldest' : 'newest';
     if (opts.resetPage) state.page = 1;
     if (opts.clearSelection) state.selectedId = 0;
-    const grouped = all(
-      `SELECT c, COUNT(*) AS n FROM items WHERE ${filters(false).sql} GROUP BY c`,
-      filters(false).params
-    );
+    const fAll = filters(false);
+    const grouped = all(`SELECT c, COUNT(*) AS n FROM items WHERE ${fAll.sql} GROUP BY c`, fAll.params);
     const counts = { all: 0, x: 0, art: 0, vid: 0, gh: 0, oth: 0 };
     for (const row of grouped) {
       counts[row.c] = row.n;
@@ -664,39 +890,46 @@
     const f = filters(true);
     const dir = state.sort === 'oldest' ? 'ASC' : 'DESC';
     const rows = all(
-      `SELECT id, u, c, d, t, s, a, tg_url,
-        CASE WHEN m IS NOT NULL AND m != '' AND m != '[]' THEN 1 ELSE 0 END AS has_m
-       FROM items WHERE ${f.sql}
-       ORDER BY t ${dir}, id ${dir}
-       LIMIT ? OFFSET ?`,
+      `SELECT ${ROW_SQL} FROM items WHERE ${f.sql} ORDER BY t ${dir}, id ${dir} LIMIT ? OFFSET ?`,
       f.params.concat([PAGE_SIZE, (state.page - 1) * PAGE_SIZE])
     );
     renderCats(counts);
     renderAccounts();
     renderTagFilters();
-    const prevScroll = el.list.scrollTop;
-    renderList(rows, total, maxPage);
+    renderActiveFilters();
+    const prevList = el.list.scrollTop;
+    const prevFeed = el.feed.scrollTop;
+    renderList(rows, total);
+    renderFeed(rows);
     renderBatch();
-    if (!opts.keepPreview) renderPreview(state.selectedId);
     if (!state.selectedId) setPreviewOpen(false);
-    if (opts.scrollList) el.list.scrollTop = 0;
-    else el.list.scrollTop = prevScroll;
+    if (opts.scrollList) {
+      el.list.scrollTop = 0;
+      el.feed.scrollTop = 0;
+    } else {
+      el.list.scrollTop = prevList;
+      el.feed.scrollTop = prevFeed;
+    }
+    if (opts.scrollToSelection && state.selectedId) {
+      requestAnimationFrame(scrollCardIntoView);
+    }
+    mountSelectedEmbed();
     if (opts.history === 'push') writeUrl('push');
     else if (opts.history !== 'none' || clamped) writeUrl('replace');
   }
 
   function setPreviewOpen(open) {
-    document.body.classList.toggle('preview-open', open);
-    const covered = [document.querySelector('.header'), document.querySelector('.toolbar'), document.querySelector('.list-panel')];
-    for (const node of covered) {
-      if (node) node.inert = open;
+    const show = Boolean(open && isNarrow());
+    document.body.classList.toggle('preview-open', show);
+    for (const node of [el.header, el.toolbar, el.listPanel]) {
+      if (node) node.inert = show;
     }
-    if (open) {
-      el.preview.setAttribute('role', 'dialog');
-      el.preview.setAttribute('aria-modal', 'true');
+    if (show) {
+      el.feedPanel.setAttribute('role', 'dialog');
+      el.feedPanel.setAttribute('aria-modal', 'true');
     } else {
-      el.preview.removeAttribute('role');
-      el.preview.removeAttribute('aria-modal');
+      el.feedPanel.removeAttribute('role');
+      el.feedPanel.removeAttribute('aria-modal');
     }
   }
 
@@ -704,7 +937,6 @@
     const top = listScroll;
     state.selectedId = 0;
     markSelected();
-    renderPreview(0);
     setPreviewOpen(false);
     writeUrl('replace');
     if (isNarrow()) {
@@ -714,29 +946,249 @@
     }
   }
 
-  function markSelected() {
-    for (const node of el.list.querySelectorAll('.item')) {
-      const on = Number(node.dataset.id) === state.selectedId;
-      node.classList.toggle('active', on);
-      node.setAttribute('aria-selected', on ? 'true' : 'false');
+  function selectId(id) {
+    state.selectedId = id;
+    markSelected();
+    mountSelectedEmbed();
+    writeUrl('replace');
+    if (isNarrow()) {
+      listScroll = el.list.scrollTop;
+      setPreviewOpen(true);
+      requestAnimationFrame(() => {
+        scrollCardIntoView();
+        if (el.backBtn) el.backBtn.focus({ preventScroll: true });
+      });
+      return;
+    }
+    scrollCardIntoView();
+  }
+
+  function localHide(ids) {
+    const ok = window.confirm(`只在这台浏览器隐藏这 ${ids.length} 条？\n不会改 GitHub 上的数据。刷新后仍然隐藏。`);
+    if (!ok) return;
+    for (const id of ids) hidden.add(id);
+    picked.clear();
+    saveHidden();
+    if (hidden.has(state.selectedId)) {
+      state.selectedId = 0;
+      setPreviewOpen(false);
+    }
+    loadFacets();
+    renderSub();
+    refresh({ history: 'replace' });
+  }
+
+  function bytesToBase64(bytes) {
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      let part = '';
+      const end = Math.min(i + chunk, bytes.length);
+      for (let j = i; j < end; j++) part += String.fromCharCode(bytes[j]);
+      bin += part;
+    }
+    return btoa(bin);
+  }
+
+  function decodeBase64Utf8(b64) {
+    const bin = atob(String(b64 || '').replace(/\s/g, ''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  async function gh(pathname, options = {}) {
+    const token = tokenNow();
+    if (!token) throw new Error('未登录');
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    if (options.body) headers['Content-Type'] = 'application/json';
+    const res = await fetch(`https://api.github.com${pathname}`, {
+      method: options.method || 'GET',
+      headers,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    });
+    const text = await res.text();
+    let data = null;
+    if (text) {
+      try { data = JSON.parse(text); } catch { data = { message: text.slice(0, 180) }; }
+    }
+    if (!res.ok) {
+      const msg = data && data.message ? data.message : res.statusText;
+      const err = new Error(`GitHub ${res.status}: ${msg}`);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  async function readRepoText(filePath) {
+    const meta = await gh(`/repos/${REPO}/contents/${filePath}?ref=master`);
+    if (meta.content) return decodeBase64Utf8(meta.content);
+    const token = tokenNow();
+    const res = await fetch(`https://api.github.com/repos/${REPO}/git/blobs/${meta.sha}`, {
+      headers: {
+        Accept: 'application/vnd.github.raw',
+        Authorization: `Bearer ${token}`,
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+    });
+    if (!res.ok) throw new Error(`GitHub ${res.status}: 读不到 ${filePath}`);
+    return res.text();
+  }
+
+  async function commitFiles(message, files) {
+    const refData = await gh(`/repos/${REPO}/git/ref/heads/master`);
+    const parentSha = refData.object.sha;
+    const parent = await gh(`/repos/${REPO}/git/commits/${parentSha}`);
+    const tree = [];
+    for (const file of files) {
+      const blob = await gh(`/repos/${REPO}/git/blobs`, {
+        method: 'POST',
+        body: { content: bytesToBase64(file.bytes), encoding: 'base64' },
+      });
+      tree.push({ path: file.path, mode: '100644', type: 'blob', sha: blob.sha });
+    }
+    const treeData = await gh(`/repos/${REPO}/git/trees`, {
+      method: 'POST',
+      body: { base_tree: parent.tree.sha, tree },
+    });
+    const commit = await gh(`/repos/${REPO}/git/commits`, {
+      method: 'POST',
+      body: { message, tree: treeData.sha, parents: [parentSha] },
+    });
+    await gh(`/repos/${REPO}/git/refs/heads/master`, {
+      method: 'PATCH',
+      body: { sha: commit.sha },
+    });
+    return commit.sha;
+  }
+
+  function replaceDb(bytes) {
+    if (db) db.close();
+    db = new SQLNS.Database(bytes);
+    db.run('PRAGMA query_only = ON');
+  }
+
+  async function commitEdited(message, edited) {
+    if (!window.BookmarkDb) throw new Error('缺少数据库构建脚本');
+    const items = edited.text.split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line));
+    if (!items.length) throw new Error('不能把书签全部删光');
+    showPlainNotice('正在生成数据库…');
+    const bytes = BookmarkDb.build(SQLNS, items);
+    showPlainNotice('正在提交到 master…');
+    const sha = await commitFiles(message, [
+      { path: 'data/bookmarks.jsonl', bytes: new TextEncoder().encode(edited.text) },
+      { path: 'bookmarks.db', bytes: new Uint8Array(bytes) },
+    ]);
+    replaceDb(bytes);
+    return sha;
+  }
+
+  async function repoDelete(ids) {
+    if (busy || !session.login) return;
+    const ok = window.confirm(`从仓库 ${REPO} 的 master 删除这 ${ids.length} 条？\n会更新 data/bookmarks.jsonl 和 bookmarks.db，并推送一次提交。所有访客都会看到。`);
+    if (!ok) return;
+    busy = true;
+    renderBatch();
+    showPlainNotice('正在读取仓库…');
+    try {
+      const text = await readRepoText('data/bookmarks.jsonl');
+      const edited = BookmarkDb.editJsonl(text, { dropIds: ids });
+      if (!edited.removed.length) throw new Error('这些条目已经不在仓库里');
+      const sha = await commitEdited(`删除 ${edited.removed.length} 条书签`, edited);
+      rememberTrash(edited.removed);
+      for (const id of ids) {
+        hidden.delete(id);
+        picked.delete(id);
+      }
+      saveHidden();
+      if (ids.includes(state.selectedId)) {
+        state.selectedId = 0;
+        setPreviewOpen(false);
+      }
+      loadFacets();
+      renderSub();
+      refresh({ history: 'replace' });
+      showCommit(sha, `已从仓库删除 ${edited.removed.length} 条`);
+    } catch (err) {
+      console.error(err);
+      showPlainNotice(`提交失败：${err.message || '未知错误'}`);
+    } finally {
+      busy = false;
+      renderBatch();
     }
   }
 
-  function selectId(id) {
-    if (isNarrow()) {
-      listScroll = el.list.scrollTop;
-      state.selectedId = id;
-      markSelected();
-      renderPreview(state.selectedId);
-      setPreviewOpen(true);
-      if (el.backBtn) el.backBtn.focus({ preventScroll: true });
-      writeUrl('replace');
-      return;
+  async function repoRestore() {
+    const lines = loadTrash();
+    if (busy || !session.login || !lines.length) return;
+    const ok = window.confirm(`把本机记住的 ${lines.length} 条已删书签写回 master？\n已经在仓库里的会跳过。提交前这是最后一次确认。`);
+    if (!ok) return;
+    busy = true;
+    renderBatch();
+    showPlainNotice('正在读取仓库…');
+    try {
+      const text = await readRepoText('data/bookmarks.jsonl');
+      const edited = BookmarkDb.editJsonl(text, { restoreLines: lines });
+      if (!edited.restored.length) throw new Error('没有可恢复的条目，可能已经在仓库里');
+      const sha = await commitEdited(`恢复 ${edited.restored.length} 条书签`, edited);
+      forgetTrash(edited.restored);
+      loadFacets();
+      renderSub();
+      refresh({ history: 'replace' });
+      showCommit(sha, `已恢复 ${edited.restored.length} 条`);
+    } catch (err) {
+      console.error(err);
+      showPlainNotice(`恢复失败：${err.message || '未知错误'}`);
+    } finally {
+      busy = false;
+      renderBatch();
     }
-    state.selectedId = state.selectedId === id ? 0 : id;
-    markSelected();
-    renderPreview(state.selectedId);
-    writeUrl('replace');
+  }
+
+  async function login(raw) {
+    const clean = String(raw || '').trim();
+    if (!clean || clean.length < 20) throw new Error('请粘贴 Fine-grained PAT');
+    localStorage.setItem(PAT_KEY, clean);
+    try {
+      const user = await gh('/user');
+      const repo = await gh(`/repos/${REPO}`);
+      const owner = repo.owner && repo.owner.login;
+      if (!owner || user.login !== owner) {
+        throw new Error(`这个令牌属于 ${user.login}，不是仓库所有者 ${owner || '未知'}`);
+      }
+      if (!repo.permissions || repo.permissions.push !== true) {
+        throw new Error('令牌不能写这个仓库。请把 Contents 设为 Read and write。');
+      }
+      session.login = user.login;
+      session.authError = '';
+    } catch (err) {
+      localStorage.removeItem(PAT_KEY);
+      session.login = '';
+      throw err;
+    }
+  }
+
+  async function restoreSession() {
+    if (!tokenNow()) return;
+    try {
+      const user = await gh('/user');
+      const repo = await gh(`/repos/${REPO}`);
+      const owner = repo.owner && repo.owner.login;
+      if (!owner || user.login !== owner || !repo.permissions || repo.permissions.push !== true) {
+        throw new Error('令牌权限不够');
+      }
+      session.login = user.login;
+      session.authError = '';
+    } catch (err) {
+      if (err.status === 401) localStorage.removeItem(PAT_KEY);
+      session.login = '';
+      session.authError = '令牌未通过核对，删除只保存在本机';
+    }
   }
 
   el.q.addEventListener('input', () => {
@@ -764,6 +1216,13 @@
     state.tag = btn.dataset.tg || '';
     refresh({ resetPage: true, clearSelection: true, scrollList: true });
   });
+  el.activeFilters.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-clear]');
+    if (!btn) return;
+    if (btn.dataset.clear === 'account') state.account = '';
+    if (btn.dataset.clear === 'tag') state.tag = '';
+    refresh({ resetPage: true, clearSelection: true, scrollList: true });
+  });
   function jumpPage(raw) {
     const max = state.maxPage || 1;
     let n = parseInt(String(raw).trim(), 10);
@@ -772,15 +1231,13 @@
     el.pageInput.value = String(n);
     if (n === state.page) return;
     state.page = n;
-    refresh({ scrollList: true, keepPreview: true, history: 'push' });
+    refresh({ scrollList: true, history: 'push' });
   }
   el.prevBtn.addEventListener('click', () => {
     if (state.page <= 1) return;
     jumpPage(state.page - 1);
   });
-  el.nextBtn.addEventListener('click', () => {
-    jumpPage(state.page + 1);
-  });
+  el.nextBtn.addEventListener('click', () => jumpPage(state.page + 1));
   el.pageForm.addEventListener('submit', (e) => {
     e.preventDefault();
     jumpPage(el.pageInput.value);
@@ -814,36 +1271,52 @@
     e.preventDefault();
     item.click();
   });
+  el.feed.addEventListener('click', (e) => {
+    if (e.target.closest('a, button, input')) return;
+    const card = e.target.closest('.card');
+    if (!card) return;
+    const id = Number(card.dataset.id);
+    if (state.selectedId === id) return;
+    state.selectedId = id;
+    markSelected();
+    mountSelectedEmbed();
+    writeUrl('replace');
+  });
   el.selectModeBtn.addEventListener('click', () => {
     state.selectMode = !state.selectMode;
     if (!state.selectMode) picked.clear();
-    refresh({ keepPreview: true, history: 'none' });
+    refresh({ history: 'none' });
   });
   el.selectPageBtn.addEventListener('click', () => {
     for (const node of el.list.querySelectorAll('.item')) picked.add(Number(node.dataset.id));
-    refresh({ keepPreview: true, history: 'none' });
+    refresh({ history: 'none' });
   });
   el.clearPickBtn.addEventListener('click', () => {
     picked.clear();
-    refresh({ keepPreview: true, history: 'none' });
+    refresh({ history: 'none' });
   });
   el.deleteBtn.addEventListener('click', () => {
     const ids = [...picked];
-    if (!ids.length) return;
-    const ok = window.confirm(`从本机隐藏这 ${ids.length} 条书签？\n只保存在这个浏览器里，不会同步到服务器。刷新后仍然隐藏。`);
-    if (!ok) return;
-    for (const id of ids) hidden.add(id);
-    picked.clear();
-    saveHidden();
-    if (hidden.has(state.selectedId)) {
-      state.selectedId = 0;
-      setPreviewOpen(false);
-    }
-    loadFacets();
-    const visible = all(`SELECT COUNT(*) AS n FROM items WHERE ${hiddenClause() || '1=1'}`)[0].n;
-    el.sub.textContent = `${visible} 条`;
-    refresh({ scrollList: false, history: 'replace' });
+    if (!ids.length || busy) return;
+    if (session.login) repoDelete(ids);
+    else localHide(ids);
   });
+  el.localHideBtn.addEventListener('click', () => {
+    const ids = [...picked];
+    if (!ids.length || busy) return;
+    localHide(ids);
+  });
+  el.restoreLocalBtn.addEventListener('click', () => {
+    if (!hidden.size) return;
+    const ok = window.confirm(`恢复本机隐藏的 ${hidden.size} 条？\n只影响这个浏览器，不会改仓库。`);
+    if (!ok) return;
+    hidden.clear();
+    saveHidden();
+    loadFacets();
+    renderSub();
+    refresh({ history: 'replace' });
+  });
+  el.restoreRepoBtn.addEventListener('click', () => repoRestore());
   el.exportBtn.addEventListener('click', () => {
     const blob = new Blob([JSON.stringify({ hidden: [...hidden] }, null, 2)], { type: 'application/json' });
     const link = document.createElement('a');
@@ -855,7 +1328,7 @@
   el.showTg.addEventListener('change', () => {
     state.showTg = el.showTg.checked;
     localStorage.setItem(TG_KEY, state.showTg ? '1' : '0');
-    refresh({ keepPreview: false, history: 'none' });
+    refresh({ history: 'none' });
   });
   el.clearBtn.addEventListener('click', () => {
     state.cat = 'all';
@@ -867,15 +1340,49 @@
     refresh({ resetPage: true, clearSelection: true, scrollList: true });
   });
   el.backBtn.addEventListener('click', () => closePreview());
+  el.adminBtn.addEventListener('click', () => {
+    el.patInput.value = '';
+    el.adminMsg.textContent = session.login
+      ? `已登录 ${session.login}。令牌在本机 localStorage，退出会删除。`
+      : '未登录。批量删除只隐藏在这台浏览器。';
+    el.adminDialog.showModal();
+  });
+  el.adminClose.addEventListener('click', () => el.adminDialog.close());
+  el.logoutBtn.addEventListener('click', () => {
+    localStorage.removeItem(PAT_KEY);
+    session.login = '';
+    session.authError = '';
+    el.patInput.value = '';
+    el.adminMsg.textContent = '已退出。本机令牌已删除。GitHub 上的令牌还在，可以到设置里撤销。';
+    renderSub();
+    renderBatch();
+  });
+  el.adminForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    el.loginBtn.disabled = true;
+    el.adminMsg.textContent = '正在核对令牌…';
+    try {
+      await login(el.patInput.value);
+      el.patInput.value = '';
+      el.adminMsg.textContent = `已登录 ${session.login}。之后「从仓库删除」会提交到 master。`;
+      renderSub();
+      renderBatch();
+    } catch (err) {
+      el.adminMsg.textContent = err.message || '登录失败';
+    } finally {
+      el.loginBtn.disabled = false;
+    }
+  });
+
   let swipe = null;
-  el.preview.addEventListener('touchstart', (e) => {
+  el.feedPanel.addEventListener('touchstart', (e) => {
     if (!document.body.classList.contains('preview-open') || e.touches.length !== 1) {
       swipe = null;
       return;
     }
     swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY, block: false };
   }, { passive: true });
-  el.preview.addEventListener('touchmove', (e) => {
+  el.feedPanel.addEventListener('touchmove', (e) => {
     if (!swipe || e.touches.length !== 1) return;
     const dx = e.touches[0].clientX - swipe.x;
     const dy = e.touches[0].clientY - swipe.y;
@@ -884,7 +1391,7 @@
       e.preventDefault();
     }
   }, { passive: false });
-  el.preview.addEventListener('touchend', (e) => {
+  el.feedPanel.addEventListener('touchend', (e) => {
     if (!swipe || !e.changedTouches.length) return;
     const touch = e.changedTouches[0];
     const dx = touch.clientX - swipe.x;
@@ -898,17 +1405,21 @@
     else if (state.selectedId) {
       listScroll = el.list.scrollTop;
       setPreviewOpen(true);
+      requestAnimationFrame(scrollCardIntoView);
     }
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && (state.selectedId || document.body.classList.contains('preview-open'))) {
-      closePreview();
+    if (e.key !== 'Escape' || el.adminDialog.open) return;
+    if (isNarrow() && document.body.classList.contains('preview-open')) closePreview();
+    else if (state.selectedId) {
+      state.selectedId = 0;
+      markSelected();
+      writeUrl('replace');
     }
   });
-
   window.addEventListener('popstate', () => {
     applyUrl();
-    refresh({ scrollList: true, history: 'none' });
+    refresh({ scrollList: true, history: 'none', scrollToSelection: true });
     if (state.selectedId && isNarrow()) setPreviewOpen(true);
   });
 
@@ -919,22 +1430,28 @@
       return res.arrayBuffer();
     });
     const [SQL, buf] = await Promise.all([sqlReady, bufReady]);
+    SQLNS = SQL;
     db = new SQL.Database(new Uint8Array(buf));
     db.run('PRAGMA query_only = ON');
     loadHidden();
     state.showTg = localStorage.getItem(TG_KEY) === '1';
     el.showTg.checked = state.showTg;
     applyUrl();
-    const visible = all(`SELECT COUNT(*) AS n FROM items WHERE ${hiddenClause() || '1=1'}`)[0].n;
-    el.sub.textContent = `${visible} 条`;
+    await restoreSession();
+    revealSelectedPage();
+    renderSub();
     loadFacets();
-    refresh({ scrollList: true, history: 'none' });
-    if (state.selectedId && isNarrow()) setPreviewOpen(true);
+    refresh({ scrollList: true, history: 'none', scrollToSelection: Boolean(state.selectedId) });
+    if (state.selectedId && isNarrow()) {
+      setPreviewOpen(true);
+      requestAnimationFrame(scrollCardIntoView);
+    }
   }
 
   init().catch((err) => {
     console.error(err);
     el.resultInfo.textContent = '加载失败';
     el.list.innerHTML = '<p class="empty">加载失败</p>';
+    el.feed.innerHTML = '<p class="empty">加载失败</p>';
   });
 })();

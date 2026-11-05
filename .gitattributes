@@ -1,0 +1,4 @@
+data/bookmarks.jsonl text eol=lf
+bookmarks.db linguist-generated=true
+media/** linguist-generated=true
+vendor/sql.js/** linguist-vendored=true

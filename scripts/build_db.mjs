@@ -1,21 +1,23 @@
 /**
- * Build bookmarks.db from a data.js (`window.BOOKMARKS=...`).
- * Uses the vendored sql.js so the file matches the browser engine.
+ * Build bookmarks.db from data/bookmarks.jsonl (or a legacy data.js).
  *
+ *   node scripts/build_db.mjs
+ *   node scripts/build_db.mjs data/bookmarks.jsonl
  *   node scripts/build_db.mjs /path/to/data.js
  *
- * Reddit 正文和图片不在 data.js 里。重建后运行 scripts/enrich_reddit.mjs。
+ * Reddit text and images are not in a raw data.js. After a data.js import,
+ * run scripts/enrich_reddit.mjs, then scripts/mirror_media.mjs.
  */
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readJsonl, rootDir } from './jsonl.mjs';
 
 const require = createRequire(import.meta.url);
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const initSqlJs = require(path.join(root, 'vendor/sql.js/sql-wasm.js'));
+const { build, normalize } = require(path.join(rootDir, 'vendor/db_build.js'));
+const initSqlJs = require(path.join(rootDir, 'vendor/sql.js/sql-wasm.js'));
 
-// Private channel -1002255873470. t.me/c/ links use the id without the -100 prefix.
 const TG_CHANNEL = '2255873470';
 
 function telegramUrl(it) {
@@ -26,87 +28,39 @@ function telegramUrl(it) {
   return `https://t.me/c/${TG_CHANNEL}/${ids[ids.length - 1]}`;
 }
 
-const src = process.argv[2];
-if (!src) {
-  console.error('usage: node scripts/build_db.mjs /path/to/data.js');
+function loadInput(src) {
+  const text = fs.readFileSync(src, 'utf8').trim();
+  if (src.endsWith('.jsonl') || text.startsWith('{') && text.includes('\n')) {
+    return readJsonl(src).items.map((item) => normalize({ ...item, tg_url: item.tg_url || telegramUrl(item) }));
+  }
+  let json = text;
+  if (json.startsWith('window.BOOKMARKS=')) json = json.slice('window.BOOKMARKS='.length);
+  if (json.endsWith(';')) json = json.slice(0, -1);
+  const data = JSON.parse(json);
+  const items = data.items;
+  if (!Array.isArray(items) || !items.length) throw new Error('data.js has no items');
+  return items.map((it, i) => normalize({
+    ...it,
+    id: it.id ?? i + 1,
+    tg_url: it.tg_url || telegramUrl(it),
+  }));
+}
+
+const src = process.argv[2] || path.join(rootDir, 'data', 'bookmarks.jsonl');
+if (!fs.existsSync(src)) {
+  console.error('usage: node scripts/build_db.mjs [data/bookmarks.jsonl|data.js]');
   process.exit(1);
 }
-
-let text = fs.readFileSync(src, 'utf8').trim();
-if (text.startsWith('window.BOOKMARKS=')) text = text.slice('window.BOOKMARKS='.length);
-if (text.endsWith(';')) text = text.slice(0, -1);
-const data = JSON.parse(text);
-const items = data.items;
-if (!Array.isArray(items) || !items.length) {
-  throw new Error('data.js has no items');
-}
+const items = loadInput(src);
 
 const SQL = await initSqlJs({
-  locateFile: (file) => path.join(root, 'vendor/sql.js', file),
+  locateFile: (file) => path.join(rootDir, 'vendor/sql.js', file),
 });
-const db = new SQL.Database();
-db.run('PRAGMA journal_mode = OFF');
-db.run('PRAGMA synchronous = OFF');
-db.run(`
-  CREATE TABLE items (
-    id INTEGER PRIMARY KEY,
-    u TEXT NOT NULL,
-    c TEXT NOT NULL,
-    d TEXT,
-    t TEXT NOT NULL,
-    s TEXT,
-    a TEXT,
-    an TEXT,
-    tx TEXT,
-    m TEXT,
-    tg TEXT,
-    tg_url TEXT
-  );
-  CREATE TABLE item_tags (
-    item_id INTEGER NOT NULL,
-    tag TEXT NOT NULL
-  );
-`);
+const bytes = build(SQL, items);
+const out = path.join(rootDir, 'bookmarks.db');
+fs.writeFileSync(out, Buffer.from(bytes));
 
-const insertItem = db.prepare(
-  'INSERT INTO items (id, u, c, d, t, s, a, an, tx, m, tg, tg_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-);
-const insertTag = db.prepare('INSERT INTO item_tags (item_id, tag) VALUES (?, ?)');
-
-db.run('BEGIN');
-items.forEach((it, i) => {
-  const id = i + 1;
-  const tags = Array.isArray(it.tg) ? it.tg : [];
-  const media = Array.isArray(it.m) && it.m.length ? JSON.stringify(it.m) : null;
-  insertItem.run([
-    id,
-    it.u,
-    it.c,
-    it.d ?? '',
-    it.t ?? '',
-    it.s ?? '',
-    it.a ?? '',
-    it.an || null,
-    it.tx || null,
-    media,
-    JSON.stringify(tags),
-    telegramUrl(it),
-  ]);
-  for (const tag of tags) insertTag.run([id, String(tag)]);
-});
-db.run('COMMIT');
-insertItem.free();
-insertTag.free();
-
-db.run('CREATE INDEX idx_items_c_t ON items(c, t, id)');
-db.run('CREATE INDEX idx_items_t ON items(t, id)');
-db.run('CREATE INDEX idx_items_a ON items(a)');
-db.run('CREATE INDEX idx_tags_tag ON item_tags(tag, item_id)');
-db.run('CREATE INDEX idx_tags_item ON item_tags(item_id)');
-db.run('ANALYZE');
-db.run('VACUUM');
-
-function all(sql, params = []) {
+function all(db, sql, params = []) {
   const stmt = db.prepare(sql);
   if (params.length) stmt.bind(params);
   const rows = [];
@@ -115,29 +69,25 @@ function all(sql, params = []) {
   return rows;
 }
 
-const roundtrip = all('SELECT id, u, c, d, t, s, a, an, tx, m, tg, tg_url FROM items ORDER BY id');
-if (roundtrip.length !== items.length) {
-  throw new Error(`row count ${roundtrip.length} != ${items.length}`);
-}
-for (let i = 0; i < items.length; i++) {
-  const it = items[i];
-  const row = roundtrip[i];
-  const tags = Array.isArray(it.tg) ? it.tg : [];
-  const media = Array.isArray(it.m) && it.m.length ? it.m : null;
-  const same = row.u === it.u
-    && row.c === it.c
-    && row.d === (it.d ?? '')
-    && row.t === (it.t ?? '')
-    && row.s === (it.s ?? '')
-    && row.a === (it.a ?? '')
-    && (row.an ?? null) === (it.an || null)
-    && (row.tx ?? null) === (it.tx || null)
+const db = new SQL.Database(fs.readFileSync(out));
+const roundtrip = all(db, 'SELECT id, u, c, d, t, s, a, an, tx, m, tg, tg_url FROM items ORDER BY id');
+if (roundtrip.length !== items.length) throw new Error(`row count ${roundtrip.length} != ${items.length}`);
+const byId = new Map(items.map((it) => [it.id, it]));
+for (const row of roundtrip) {
+  const it = byId.get(row.id);
+  const media = it.media.length ? it.media : null;
+  const same = row.u === it.url
+    && row.c === it.category
+    && row.d === it.domain
+    && row.t === it.saved_at
+    && row.s === it.title
+    && row.a === it.account
+    && (row.an ?? null) === it.account_name
+    && (row.tx ?? null) === it.text
     && JSON.stringify(row.m ? JSON.parse(row.m) : null) === JSON.stringify(media)
-    && JSON.stringify(JSON.parse(row.tg)) === JSON.stringify(tags)
-    && (row.tg_url ?? null) === telegramUrl(it);
-  if (!same) {
-    throw new Error(`roundtrip mismatch at id ${row.id} url ${it.u}`);
-  }
+    && JSON.stringify(JSON.parse(row.tg)) === JSON.stringify(it.tags)
+    && (row.tg_url ?? null) === it.tg_url;
+  if (!same) throw new Error(`roundtrip mismatch at id ${row.id} url ${it.url}`);
 }
 
 function likePattern(q) {
@@ -149,6 +99,7 @@ function sqlMatchIds(q) {
   const acc = q.startsWith('@') ? q.slice(1) : q;
   const pAcc = likePattern(acc);
   return new Set(all(
+    db,
     `SELECT id FROM items WHERE
       ifnull(u,'') LIKE ? ESCAPE '\\'
       OR ifnull(d,'') LIKE ? ESCAPE '\\'
@@ -166,13 +117,13 @@ function jsMatchIds(q) {
   const ql = q.toLowerCase();
   const qAcc = ql.startsWith('@') ? ql.slice(1) : ql;
   const ids = new Set();
-  items.forEach((it, i) => {
-    const tg = (it.tg || []).join(' ');
-    const hit = [it.u, it.d, it.s, it.an, it.tx, tg].some((v) => (v || '').toLowerCase().includes(ql))
-      || ((it.a || '').toLowerCase().includes(qAcc))
-      || (`@${it.a || ''}`).toLowerCase().includes(ql);
-    if (hit) ids.add(i + 1);
-  });
+  for (const it of items) {
+    const tg = (it.tags || []).join(' ');
+    const hit = [it.url, it.domain, it.title, it.account_name, it.text, tg].some((v) => (v || '').toLowerCase().includes(ql))
+      || ((it.account || '').toLowerCase().includes(qAcc))
+      || (`@${it.account || ''}`).toLowerCase().includes(ql);
+    if (hit) ids.add(it.id);
+  }
   return ids;
 }
 
@@ -190,48 +141,25 @@ for (const q of queries) {
 const t0 = Date.now();
 for (let n = 0; n < 20; n++) sqlMatchIds(queries[n % queries.length]);
 const searchMs = Date.now() - t0;
-
-const cats = all('SELECT c, COUNT(*) AS n FROM items GROUP BY c');
-const mediaByCount = {};
-for (const it of items) {
-  const n = (it.m || []).length;
-  mediaByCount[n] = (mediaByCount[n] || 0) + 1;
-}
-
-function sample(count) {
-  const it = items.find((row) => (row.m || []).length === count && row.tx);
-  if (!it) return null;
-  return { u: it.u, s: (it.s || it.tx || '').slice(0, 48), n: (it.m || []).length };
-}
-
-const bytes = db.export();
+const cats = all(db, 'SELECT c, COUNT(*) AS n FROM items GROUP BY c');
 db.close();
-const db2 = new SQL.Database(bytes);
-const reopened = db2.exec('SELECT COUNT(*) FROM items')[0].values[0][0];
-db2.close();
-if (reopened !== items.length) throw new Error(`reopen count ${reopened}`);
 
-const out = path.join(root, 'bookmarks.db');
-fs.writeFileSync(out, Buffer.from(bytes));
+let mediaRefs = 0;
+let localRefs = 0;
+for (const it of items) {
+  for (const entry of it.media) {
+    mediaRefs += 1;
+    const src = typeof entry === 'string' ? entry : entry && entry.src;
+    if (typeof src === 'string' && src.startsWith('media/')) localRefs += 1;
+  }
+}
 
-const fixtures = {
-  count: items.length,
-  cats: Object.fromEntries(cats.map((r) => [r.c, r.n])),
-  media: {
-    1: sample(1),
-    2: sample(2),
-    3: sample(3),
-    4: sample(4),
-  },
-  article: items.find((it) => it.c === 'art'),
-  dbBytes: fs.statSync(out).size,
-  searchMs,
-};
-fs.writeFileSync('/tmp/byaku-fixtures.json', JSON.stringify(fixtures, null, 2));
 console.log(JSON.stringify({
   items: items.length,
-  dbBytes: fixtures.dbBytes,
+  dbBytes: fs.statSync(out).size,
   searchMs20: searchMs,
-  cats: fixtures.cats,
-  media: fixtures.media,
+  cats: Object.fromEntries(cats.map((r) => [r.c, r.n])),
+  mediaRefs,
+  localMediaRefs: localRefs,
+  hotlinkMediaRefs: mediaRefs - localRefs,
 }, null, 2));
