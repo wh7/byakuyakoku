@@ -2,7 +2,7 @@
 
 页面：<https://wh7.github.io/byakuyakoku/>
 
-静态 GitHub Pages。打开后在浏览器里查询书签，不需要服务器。
+GitHub Pages 从 `master` 根目录发布。打开后在浏览器里查询书签，不需要服务器。
 
 ## 文件
 
