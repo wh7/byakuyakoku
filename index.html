@@ -138,7 +138,7 @@ a { color: var(--blue-deep); }
   font-size: .85rem;
 }
 .list-meta { border-bottom: 1px solid var(--line); }
-.pager { border-top: 1px solid var(--line); justify-content: center; }
+.pager { border-top: 1px solid var(--line); justify-content: center; flex-wrap: wrap; }
 .pager .info { min-width: 5.5rem; text-align: center; font-variant-numeric: tabular-nums; }
 .list { overflow: auto; flex: 1; padding: 6px; }
 .item {
@@ -286,13 +286,109 @@ a { color: var(--blue-deep); }
 }
 .embed-host:empty { display: none; }
 .embed-host .twitter-tweet { margin: 0 auto !important; }
+.embed-host iframe { width: 100%; max-width: 100%; border: 0; display: block; }
 
-@media (max-width: 860px) {
-  .app { height: auto; min-height: 100dvh; }
-  .search-row { grid-template-columns: 1fr; }
+.preview-bar {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  padding: max(10px, env(safe-area-inset-top)) 12px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+.back {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-weight: 750;
+}
+.back:hover { border-color: #cfc5b8; }
+.preview-label { color: var(--muted); font-size: .85rem; }
+
+.reddit {
+  background: #fff;
+  border: 1px solid #edeff1;
+  border-radius: 16px;
+  padding: 14px 14px 12px;
+}
+.reddit-mark {
+  background: #ff4500;
+  border-radius: 50%;
+  font-size: 1.05rem;
+}
+.reddit-title {
+  margin: 12px 0 0;
+  font-size: 1.12rem;
+  line-height: 1.35;
+  font-weight: 750;
+  color: #1a1a1b;
+  overflow-wrap: anywhere;
+}
+.reddit .tweet-body { color: #1a1a1b; }
+.reddit .open { background: #ff4500; }
+.reddit .open:hover { background: #e03d00; }
+
+.tg-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: .88rem;
+}
+.tg-toggle input { width: 1.05rem; height: 1.05rem; }
+.tg-link { font-size: .82rem; font-weight: 650; }
+.preview .tg-link { display: inline-flex; margin: 8px 0 0 10px; }
+.batch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.batch .btn, .page-form .btn { padding: 6px 10px; }
+.batch .btn.active { background: var(--blue-soft); color: var(--blue-deep); border-color: #b7def8; font-weight: 650; }
+.btn.danger { color: #9b2c2c; border-color: #f0c9c4; }
+.btn.danger:disabled { opacity: .45; cursor: default; }
+.pick { width: 1.15rem; height: 1.15rem; margin-top: 3px; }
+.item { cursor: pointer; }
+.item.selecting { grid-template-columns: auto auto minmax(0, 1fr) auto; }
+.page-form { display: inline-flex; align-items: center; gap: 6px; }
+.page-form input {
+  width: 4.4rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: #fff;
+}
+.pick-info { color: var(--muted); font-size: .82rem; }
+
+@media (max-width: 899px) {
+  body { overflow: hidden; }
+  .search-row { grid-template-columns: 1fr 1fr; }
+  .search { grid-column: 1 / -1; }
+  .accounts, .tag-filters { max-height: 42px; }
+  .batch { padding: 6px 10px; }
+  .pager { gap: 4px; padding: 6px 8px; }
+  .pager .btn, .page-form .btn { padding: 6px 8px; }
+  .page-form { gap: 4px; }
+  .page-form input { width: 3.2rem; padding: 6px 8px; }
   .main { grid-template-columns: 1fr; }
-  .list-panel { min-height: 62vh; }
-  .preview { min-height: 42vh; }
+  .list, .preview-body { overscroll-behavior: contain; }
+  .preview { display: none; }
+  body.preview-open .preview {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    border: 0;
+    border-radius: 0;
+    max-width: none;
+  }
+  body.preview-open .preview-bar { display: flex; }
   .media.n2 { height: 180px; }
   .media.n3, .media.n4 { height: 260px; }
 }
@@ -327,6 +423,7 @@ a { color: var(--blue-deep); }
     </div>
     <div class="accounts" id="accounts" hidden></div>
     <div class="tag-filters" id="tagFilters" hidden></div>
+    <label class="tg-toggle"><input type="checkbox" id="showTg">显示 Telegram 原消息</label>
   </section>
 
   <div class="main">
@@ -335,14 +432,30 @@ a { color: var(--blue-deep); }
         <span id="resultInfo">加载中</span>
         <span id="pageInfo"></span>
       </div>
+      <div class="batch">
+        <button class="btn" id="selectModeBtn" type="button" aria-pressed="false">多选</button>
+        <button class="btn" id="selectPageBtn" type="button" hidden>本页全选</button>
+        <button class="btn" id="clearPickBtn" type="button" hidden>清除选择</button>
+        <button class="btn danger" id="deleteBtn" type="button" hidden>批量删除</button>
+        <button class="btn" id="exportBtn" type="button" hidden>导出已隐藏</button>
+        <span class="pick-info" id="pickInfo"></span>
+      </div>
       <div class="list" id="list" role="listbox" aria-label="书签"><p class="empty">加载中</p></div>
       <div class="pager">
         <button class="btn" id="prevBtn" type="button" disabled>上一页</button>
-        <span class="info" id="pagerLabel">—</span>
+        <form id="pageForm" class="page-form" novalidate>
+          <input id="pageInput" type="number" min="1" step="1" inputmode="numeric" aria-label="页码" />
+          <span class="info" id="pageMax">/ 1</span>
+          <button class="btn" type="submit">跳转</button>
+        </form>
         <button class="btn" id="nextBtn" type="button" disabled>下一页</button>
       </div>
     </section>
-    <aside class="preview" id="preview">
+    <aside class="preview" id="preview" aria-label="预览">
+      <div class="preview-bar">
+        <button class="back" id="backBtn" type="button">返回</button>
+        <span class="preview-label">预览</span>
+      </div>
       <div class="preview-body" id="previewBody">
         <p class="empty">选择一条</p>
       </div>

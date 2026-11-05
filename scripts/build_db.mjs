@@ -3,6 +3,8 @@
  * Uses the vendored sql.js so the file matches the browser engine.
  *
  *   node scripts/build_db.mjs /path/to/data.js
+ *
+ * Reddit 正文和图片不在 data.js 里。重建后运行 scripts/enrich_reddit.mjs。
  */
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -12,6 +14,17 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const initSqlJs = require(path.join(root, 'vendor/sql.js/sql-wasm.js'));
+
+// Private channel -1002255873470. t.me/c/ links use the id without the -100 prefix.
+const TG_CHANNEL = '2255873470';
+
+function telegramUrl(it) {
+  if (typeof it.tg_url === 'string' && /^https:\/\/t\.me\/c\/\d+\/\d+$/.test(it.tg_url)) return it.tg_url;
+  const raw = Array.isArray(it.message_ids) ? it.message_ids : (it.message_id != null ? [it.message_id] : []);
+  const ids = raw.map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  if (!ids.length) return null;
+  return `https://t.me/c/${TG_CHANNEL}/${ids[ids.length - 1]}`;
+}
 
 const src = process.argv[2];
 if (!src) {
@@ -46,7 +59,8 @@ db.run(`
     an TEXT,
     tx TEXT,
     m TEXT,
-    tg TEXT
+    tg TEXT,
+    tg_url TEXT
   );
   CREATE TABLE item_tags (
     item_id INTEGER NOT NULL,
@@ -55,7 +69,7 @@ db.run(`
 `);
 
 const insertItem = db.prepare(
-  'INSERT INTO items (id, u, c, d, t, s, a, an, tx, m, tg) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  'INSERT INTO items (id, u, c, d, t, s, a, an, tx, m, tg, tg_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
 );
 const insertTag = db.prepare('INSERT INTO item_tags (item_id, tag) VALUES (?, ?)');
 
@@ -76,6 +90,7 @@ items.forEach((it, i) => {
     it.tx || null,
     media,
     JSON.stringify(tags),
+    telegramUrl(it),
   ]);
   for (const tag of tags) insertTag.run([id, String(tag)]);
 });
@@ -100,7 +115,7 @@ function all(sql, params = []) {
   return rows;
 }
 
-const roundtrip = all('SELECT id, u, c, d, t, s, a, an, tx, m, tg FROM items ORDER BY id');
+const roundtrip = all('SELECT id, u, c, d, t, s, a, an, tx, m, tg, tg_url FROM items ORDER BY id');
 if (roundtrip.length !== items.length) {
   throw new Error(`row count ${roundtrip.length} != ${items.length}`);
 }
@@ -118,7 +133,8 @@ for (let i = 0; i < items.length; i++) {
     && (row.an ?? null) === (it.an || null)
     && (row.tx ?? null) === (it.tx || null)
     && JSON.stringify(row.m ? JSON.parse(row.m) : null) === JSON.stringify(media)
-    && JSON.stringify(JSON.parse(row.tg)) === JSON.stringify(tags);
+    && JSON.stringify(JSON.parse(row.tg)) === JSON.stringify(tags)
+    && (row.tg_url ?? null) === telegramUrl(it);
   if (!same) {
     throw new Error(`roundtrip mismatch at id ${row.id} url ${it.u}`);
   }
