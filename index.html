@@ -1,0 +1,843 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>白夜国书签</title>
+<style>
+:root {
+  --bg: #0f1115;
+  --bg2: #171a21;
+  --bg3: #1e2330;
+  --border: #2a3142;
+  --text: #e8ecf4;
+  --muted: #9aa3b5;
+  --accent: #6ea8fe;
+  --accent2: #8b7cf7;
+  --x: #1d9bf0;
+  --art: #3dd68c;
+  --vid: #f5a524;
+  --gh: #c9d1d9;
+  --oth: #a78bfa;
+  --danger: #f87171;
+  --radius: 12px;
+  --shadow: 0 8px 28px rgba(0,0,0,.35);
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  background: radial-gradient(1200px 600px at 10% -10%, #1a2240 0%, transparent 50%),
+              radial-gradient(900px 500px at 100% 0%, #241a3a 0%, transparent 45%),
+              var(--bg);
+  color: var(--text);
+  line-height: 1.45;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button, input, select { font: inherit; }
+
+.app {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  height: 100vh;
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 16px 16px 0;
+  gap: 12px;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+.header h1 {
+  margin: 0;
+  font-size: 1.35rem;
+  letter-spacing: .02em;
+  font-weight: 700;
+}
+.header .sub {
+  color: var(--muted);
+  font-size: .9rem;
+  margin-top: 2px;
+}
+
+.toolbar {
+  display: grid;
+  gap: 10px;
+  background: color-mix(in srgb, var(--bg2) 88%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  backdrop-filter: blur(8px);
+}
+.search-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+}
+@media (max-width: 720px) {
+  .search-row { grid-template-columns: 1fr; }
+}
+.search {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg3);
+  color: var(--text);
+  outline: none;
+}
+.search:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(110,168,254,.15); }
+.select, .btn {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg3);
+  color: var(--text);
+  cursor: pointer;
+}
+.btn:hover, .select:hover { border-color: #3d4660; }
+.btn.primary {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  border: none;
+  color: #0b1020;
+  font-weight: 600;
+}
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tag {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--bg3);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: .85rem;
+  transition: .15s ease;
+}
+.tag:hover { color: var(--text); border-color: #45506c; }
+.tag.active { color: #0b1020; font-weight: 650; border-color: transparent; }
+.tag[data-c="all"].active { background: var(--text); }
+.tag[data-c="x"].active { background: var(--x); }
+.tag[data-c="art"].active { background: var(--art); }
+.tag[data-c="vid"].active { background: var(--vid); }
+.tag[data-c="gh"].active { background: var(--gh); }
+.tag[data-c="oth"].active { background: var(--oth); }
+.tag .n { opacity: .75; margin-left: 4px; font-variant-numeric: tabular-nums; }
+
+.accounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 72px;
+  overflow: auto;
+}
+.accounts.hidden { display: none; }
+.acc {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: .78rem;
+  cursor: pointer;
+}
+.acc.active { background: rgba(29,155,240,.18); color: var(--x); border-color: var(--x); }
+
+.main {
+  display: grid;
+  grid-template-columns: 1.2fr .8fr;
+  gap: 12px;
+  min-height: 0;
+  padding-bottom: 16px;
+}
+@media (max-width: 960px) {
+  .main { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+  .preview { max-height: 42vh; }
+}
+
+.list-panel, .preview {
+  background: color-mix(in srgb, var(--bg2) 92%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.list-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: .85rem;
+  gap: 8px;
+}
+.list {
+  overflow: auto;
+  flex: 1;
+  padding: 6px;
+}
+.item {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.item:hover { background: var(--bg3); }
+.item.active {
+  background: rgba(110,168,254,.1);
+  border-color: rgba(110,168,254,.35);
+}
+.badge {
+  font-size: .7rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  padding: 3px 7px;
+  border-radius: 6px;
+  margin-top: 3px;
+  color: #0b1020;
+}
+.badge.x { background: var(--x); }
+.badge.art { background: var(--art); }
+.badge.vid { background: var(--vid); }
+.badge.gh { background: var(--gh); }
+.badge.oth { background: var(--oth); }
+.item .title {
+  font-size: .95rem;
+  font-weight: 600;
+  word-break: break-word;
+}
+.item .meta {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: .8rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.item .date { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); font-size: .78rem; padding-top: 4px; }
+
+.pager {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  border-top: 1px solid var(--border);
+}
+.pager .info { color: var(--muted); font-size: .85rem; min-width: 7rem; text-align: center; }
+
+.preview-head {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+}
+.preview-head h2 { margin: 0; font-size: 1rem; }
+.preview-body {
+  overflow: auto;
+  padding: 14px;
+  flex: 1;
+}
+.preview .empty {
+  color: var(--muted);
+  padding: 24px 8px;
+  text-align: center;
+}
+.kv { display: grid; gap: 10px; }
+.kv .row {
+  display: grid;
+  gap: 4px;
+}
+.kv .label { color: var(--muted); font-size: .78rem; }
+.kv .value { word-break: break-all; }
+.snippet-box {
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  min-height: 64px;
+}
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.oembed {
+  margin-top: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  background: #fff;
+  color: #111;
+  overflow: auto;
+}
+.oembed.hidden { display: none; }
+.note {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: .8rem;
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: .75rem;
+  color: var(--muted);
+}
+.dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: #64748b;
+}
+.dot.ok { background: #3dd68c; }
+.dot.warn { background: #f5a524; }
+.dot.err { background: var(--danger); }
+.footer-hint {
+  color: var(--muted);
+  font-size: .75rem;
+  text-align: center;
+  padding: 0 8px 10px;
+}
+
+.tag-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 96px;
+  overflow: auto;
+}
+.tag-chip {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: .78rem;
+  cursor: pointer;
+}
+.tag-chip.active {
+  background: rgba(139,124,247,.2);
+  color: #c4b5fd;
+  border-color: var(--accent2);
+}
+.item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.pill {
+  font-size: .7rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255,255,255,.06);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.tweet-card {
+  margin-top: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  background: var(--bg3);
+}
+.tweet-card .who {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+.tweet-card .who .name { font-weight: 700; }
+.tweet-card .who .handle { color: var(--muted); font-size: .85rem; }
+.tweet-card .body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.5;
+  font-size: .95rem;
+}
+.media-grid {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+.media-grid a {
+  display: block;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #000;
+  aspect-ratio: 1;
+}
+.media-grid img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="header">
+    <div>
+      <h1>📃 白夜国书签</h1>
+      <div class="sub" id="subtitle">加载中…</div>
+    </div>
+    <div class="status-pill" id="modePill"><span class="dot" id="modeDot"></span><span id="modeText">本地</span></div>
+  </header>
+
+  <section class="toolbar">
+    <div class="search-row">
+      <input class="search" id="q" type="search" placeholder="搜索 URL、域名、摘要、标签、推文正文、@账号…" autocomplete="off" />
+      <select class="select" id="sort" aria-label="排序">
+        <option value="newest">最新优先</option>
+        <option value="oldest">最早优先</option>
+      </select>
+      <button class="btn" id="clearBtn" type="button">清除筛选</button>
+    </div>
+    <div class="tags" id="tags"></div>
+    <div class="accounts" id="accounts"></div>
+    <div class="tag-filters" id="tagFilters" aria-label="主题标签"></div>
+  </section>
+
+  <div class="main">
+    <section class="list-panel">
+      <div class="list-meta">
+        <span id="resultInfo">—</span>
+        <span id="pageInfo">—</span>
+      </div>
+      <div class="list" id="list" role="listbox" aria-label="书签列表"></div>
+      <div class="pager">
+        <button class="btn" id="prevBtn" type="button">上一页</button>
+        <span class="info" id="pagerLabel">1 / 1</span>
+        <button class="btn" id="nextBtn" type="button">下一页</button>
+      </div>
+    </section>
+
+    <aside class="preview" id="preview">
+      <div class="preview-head">
+        <h2>预览</h2>
+        <button class="btn" id="closePreview" type="button" title="取消选中">关闭</button>
+      </div>
+      <div class="preview-body" id="previewBody">
+        <div class="empty">选择左侧一条书签查看详情与预览</div>
+      </div>
+    </aside>
+  </div>
+</div>
+<div class="footer-hint">数据来自 Telegram 频道导出 · 不含邀请链接 · 仅本地整理</div>
+
+<script src="data.js"></script>
+<script>
+(function () {
+  const PAGE_SIZE = 40;
+  const CAT_LABEL = { all: '全部', x: 'X', art: '文章', vid: '视频', gh: 'GitHub', oth: '其他' };
+  const CAT_ORDER = ['all', 'x', 'art', 'vid', 'gh', 'oth'];
+
+  const data = window.BOOKMARKS;
+  if (!data || !Array.isArray(data.items)) {
+    document.getElementById('subtitle').textContent = '未找到 data.js，请把 data.js 与本页放在同一目录。';
+    return;
+  }
+
+  const items = data.items;
+  const meta = data.meta || {};
+  const topAccounts = meta.topAccounts || [];
+  const topTags = meta.topTags || [];
+
+  const state = {
+    q: '',
+    cat: 'all',
+    sort: 'newest',
+    account: '',
+    tag: '',
+    page: 1,
+    selected: -1,
+    filtered: [],
+  };
+
+  const el = {
+    q: document.getElementById('q'),
+    sort: document.getElementById('sort'),
+    tags: document.getElementById('tags'),
+    accounts: document.getElementById('accounts'),
+    tagFilters: document.getElementById('tagFilters'),
+    list: document.getElementById('list'),
+    resultInfo: document.getElementById('resultInfo'),
+    pageInfo: document.getElementById('pageInfo'),
+    pagerLabel: document.getElementById('pagerLabel'),
+    prevBtn: document.getElementById('prevBtn'),
+    nextBtn: document.getElementById('nextBtn'),
+    previewBody: document.getElementById('previewBody'),
+    clearBtn: document.getElementById('clearBtn'),
+    closePreview: document.getElementById('closePreview'),
+    subtitle: document.getElementById('subtitle'),
+    modeDot: document.getElementById('modeDot'),
+    modeText: document.getElementById('modeText'),
+  };
+
+  const isFile = location.protocol === 'file:';
+  const enriched = meta.enriched || {};
+  el.modeDot.className = 'dot ok';
+  el.modeText.textContent = isFile
+    ? 'file:// · 推文文字已缓存；图片需联网加载'
+    : '在线 · 推文文字/图片预览可用';
+  el.subtitle.textContent = `共 ${meta.count || items.length} 条 · 已缓存推文 ${enriched.ok || 0} 条 · 可检索 / 标签 / 预览`;
+
+  function catCounts(list) {
+    const c = { all: list.length, x: 0, art: 0, vid: 0, gh: 0, oth: 0 };
+    for (const it of list) c[it.c] = (c[it.c] || 0) + 1;
+    return c;
+  }
+
+  function renderTags() {
+    const base = filterBase(false, false, false);
+    const counts = catCounts(base);
+    el.tags.innerHTML = CAT_ORDER.map(c => {
+      const active = state.cat === c ? ' active' : '';
+      return `<button type="button" class="tag${active}" data-c="${c}">${CAT_LABEL[c]}<span class="n">${counts[c] || 0}</span></button>`;
+    }).join('');
+  }
+
+  function renderAccounts() {
+    const show = state.cat === 'x' || state.cat === 'all';
+    el.accounts.classList.toggle('hidden', !show);
+    if (!show) return;
+    el.accounts.innerHTML = [
+      `<button type="button" class="acc${state.account === '' ? ' active' : ''}" data-a="">全部账号</button>`,
+      ...topAccounts.slice(0, 24).map(t =>
+        `<button type="button" class="acc${state.account === t.a ? ' active' : ''}" data-a="${escapeAttr(t.a)}">@${escapeHtml(t.a)} <span class="n">${t.n}</span></button>`
+      )
+    ].join('');
+  }
+
+  function renderTagFilters() {
+    if (!el.tagFilters) return;
+    const chips = [
+      `<button type="button" class="tag-chip${state.tag === '' ? ' active' : ''}" data-tg="">全部标签</button>`,
+      ...topTags.slice(0, 36).map(t =>
+        `<button type="button" class="tag-chip${state.tag === t.t ? ' active' : ''}" data-tg="${escapeAttr(t.t)}">${escapeHtml(t.t)} <span class="n">${t.n}</span></button>`
+      )
+    ];
+    el.tagFilters.innerHTML = chips.join('');
+  }
+
+  function filterBase(applyCat, applyAccount, applyTag) {
+    const q = state.q.trim().toLowerCase();
+    const qAcc = q.startsWith('@') ? q.slice(1) : q;
+    return items.filter(it => {
+      if (applyCat && state.cat !== 'all' && it.c !== state.cat) return false;
+      if (applyAccount && state.account && it.a !== state.account) return false;
+      if (applyTag && state.tag) {
+        const tgs = it.tg || [];
+        if (!tgs.includes(state.tag)) return false;
+      }
+      if (!q) return true;
+      const tg = (it.tg || []).join(' ').toLowerCase();
+      return (
+        (it.u && it.u.toLowerCase().includes(q)) ||
+        (it.d && it.d.toLowerCase().includes(q)) ||
+        (it.s && it.s.toLowerCase().includes(q)) ||
+        (it.tx && it.tx.toLowerCase().includes(q)) ||
+        (it.an && it.an.toLowerCase().includes(q)) ||
+        (tg && tg.includes(q)) ||
+        (it.a && (it.a.toLowerCase().includes(qAcc) || ('@' + it.a).toLowerCase().includes(q)))
+      );
+    });
+  }
+
+  function applyFilters() {
+    let list = filterBase(true, true, true);
+    list.sort((a, b) => {
+      const ta = a.t || '';
+      const tb = b.t || '';
+      return state.sort === 'newest' ? (tb < ta ? -1 : tb > ta ? 1 : 0) : (ta < tb ? -1 : ta > tb ? 1 : 0);
+    });
+    state.filtered = list;
+    const maxPage = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+    if (state.page > maxPage) state.page = maxPage;
+    if (state.page < 1) state.page = 1;
+  }
+
+  function pageSlice() {
+    const start = (state.page - 1) * PAGE_SIZE;
+    return state.filtered.slice(start, start + PAGE_SIZE);
+  }
+
+  function displayTitle(it) {
+    if (it.s) return it.s;
+    if (it.tx) return it.tx.replace(/\n/g, ' ').slice(0, 140);
+    if (it.a) return `@${it.a} · ${shortUrl(it.u)}`;
+    return shortUrl(it.u);
+  }
+
+  function shortUrl(u) {
+    try {
+      const x = new URL(u);
+      return x.host.replace(/^www\./, '') + x.pathname + x.search;
+    } catch {
+      return u;
+    }
+  }
+
+  function formatDate(t) {
+    if (!t) return '未知日期';
+    return t.replace('T', ' ').slice(0, 16);
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  }
+  function escapeAttr(s) { return escapeHtml(s); }
+
+  function renderList() {
+    const slice = pageSlice();
+    const total = state.filtered.length;
+    const maxPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    el.resultInfo.textContent = `匹配 ${total} 条`;
+    el.pageInfo.textContent = `第 ${state.page} / ${maxPage} 页 · 每页 ${PAGE_SIZE}`;
+    el.pagerLabel.textContent = `${state.page} / ${maxPage}`;
+    el.prevBtn.disabled = state.page <= 1;
+    el.nextBtn.disabled = state.page >= maxPage;
+
+    if (!slice.length) {
+      el.list.innerHTML = `<div class="empty" style="padding:24px;text-align:center;color:var(--muted)">没有匹配的书签</div>`;
+      return;
+    }
+
+    el.list.innerHTML = slice.map((it, i) => {
+      const globalIndex = (state.page - 1) * PAGE_SIZE + i;
+      const active = globalIndex === state.selected ? ' active' : '';
+      const pills = (it.tg || []).slice(0, 4).map(t => `<span class="pill">${escapeHtml(t)}</span>`).join('');
+      return `<div class="item${active}" role="option" data-idx="${globalIndex}" tabindex="0">
+        <span class="badge ${it.c}">${CAT_LABEL[it.c] || it.c}</span>
+        <div>
+          <div class="title">${escapeHtml(displayTitle(it))}</div>
+          <div class="meta">
+            <span>${escapeHtml(it.d || '')}</span>
+            ${it.a ? `<span>@${escapeHtml(it.a)}</span>` : ''}
+            ${it.m && it.m.length ? `<span>🖼 ${it.m.length}</span>` : ''}
+          </div>
+          ${pills ? `<div class="item-tags">${pills}</div>` : ''}
+        </div>
+        <div class="date">${escapeHtml(formatDate(it.t))}</div>
+      </div>`;
+    }).join('');
+  }
+
+  function isXUrl(u) {
+    return /(?:^https?:\/\/)?(?:www\.)?(?:x|twitter)\.com\//i.test(u);
+  }
+
+  async function tryOEmbed(url) {
+    if (isFile) return { ok: false, reason: 'file:// 下浏览器通常禁止跨域请求。' };
+    const endpoint = 'https://publish.twitter.com/oembed?omit_script=true&url=' + encodeURIComponent(url);
+    try {
+      const res = await fetch(endpoint);
+      if (!res.ok) return { ok: false, reason: 'oEmbed 请求失败（' + res.status + '）' };
+      const json = await res.json();
+      return { ok: true, html: json.html };
+    } catch (e) {
+      return { ok: false, reason: 'oEmbed 被阻止：' + (e && e.message ? e.message : 'unknown') };
+    }
+  }
+
+  function renderMediaGrid(urls) {
+    if (!urls || !urls.length) return '';
+    return `<div class="media-grid">${urls.map(u =>
+      `<a href="${escapeAttr(u)}" target="_blank" rel="noopener noreferrer"><img src="${escapeAttr(u)}" alt="媒体预览" loading="lazy" referrerpolicy="no-referrer" /></a>`
+    ).join('')}</div>`;
+  }
+
+  async function renderPreview(idx) {
+    if (idx < 0 || idx >= state.filtered.length) {
+      el.previewBody.innerHTML = `<div class="empty">选择左侧一条书签查看详情与预览</div>`;
+      return;
+    }
+    const it = state.filtered[idx];
+    const title = displayTitle(it);
+    const hasCachedTweet = !!(it.tx || (it.m && it.m.length));
+    const tagPills = (it.tg || []).map(t => `<span class="pill">${escapeHtml(t)}</span>`).join(' ');
+
+    let tweetBlock = '';
+    if (hasCachedTweet) {
+      tweetBlock = `
+        <div class="tweet-card">
+          <div class="who">
+            ${it.an || it.a ? `<div class="name">${escapeHtml(it.an || ('@' + it.a))}</div>` : ''}
+            ${it.a ? `<div class="handle"><a href="https://x.com/${escapeAttr(it.a)}" target="_blank" rel="noopener noreferrer">@${escapeHtml(it.a)}</a></div>` : ''}
+          </div>
+          <div class="body">${escapeHtml(it.tx || '（无文字，仅媒体）')}</div>
+          ${renderMediaGrid(it.m)}
+        </div>`;
+    }
+
+    el.previewBody.innerHTML = `
+      <div class="kv">
+        <div class="row"><div class="label">标题 / 摘要</div><div class="value" style="font-weight:600">${escapeHtml(title)}</div></div>
+        <div class="row"><div class="label">分类</div><div class="value"><span class="badge ${it.c}">${CAT_LABEL[it.c]}</span></div></div>
+        ${tagPills ? `<div class="row"><div class="label">标签</div><div class="value" style="display:flex;flex-wrap:wrap;gap:6px">${tagPills}</div></div>` : ''}
+        <div class="row"><div class="label">域名</div><div class="value">${escapeHtml(it.d || '—')}</div></div>
+        <div class="row"><div class="label">时间</div><div class="value">${escapeHtml(formatDate(it.t))}</div></div>
+        ${it.a ? `<div class="row"><div class="label">X 账号</div><div class="value"><a href="https://x.com/${escapeAttr(it.a)}" target="_blank" rel="noopener noreferrer">@${escapeHtml(it.a)}</a></div></div>` : ''}
+        <div class="row"><div class="label">完整链接</div><div class="value"><a href="${escapeAttr(it.u)}" target="_blank" rel="noopener noreferrer">${escapeHtml(it.u)}</a></div></div>
+        ${!hasCachedTweet ? `<div class="row"><div class="label">导出上下文</div><div class="snippet-box">${escapeHtml(it.s || '（导出中无摘要）')}</div></div>` : ''}
+      </div>
+      ${tweetBlock}
+      <div class="actions">
+        <a class="btn primary" href="${escapeAttr(it.u)}" target="_blank" rel="noopener noreferrer">在新标签打开</a>
+        ${it.a ? `<a class="btn" href="https://x.com/${escapeAttr(it.a)}" target="_blank" rel="noopener noreferrer">打开账号</a>` : ''}
+      </div>
+      <div class="note" id="oembedNote"></div>
+      <div class="oembed hidden" id="oembedBox"></div>
+    `;
+
+    const note = document.getElementById('oembedNote');
+    const box = document.getElementById('oembedBox');
+    if (hasCachedTweet) {
+      note.textContent = '推文文字与图片地址已预缓存到本文件；图片从 X CDN 加载，需联网。双击本地打开也可看文字预览。';
+    } else if (isXUrl(it.u)) {
+      note.textContent = '该条尚未缓存到推文正文（可能已删除或抓取失败），尝试其他预览…';
+      const r = await tryOEmbed(it.u);
+      if (state.selected !== idx) return;
+      if (r.ok && r.html) {
+        note.textContent = '已通过 oEmbed 拉取嵌入预览。';
+        box.classList.remove('hidden');
+        box.innerHTML = r.html;
+        if (!window.twttr) {
+          const s = document.createElement('script');
+          s.src = 'https://platform.twitter.com/widgets.js';
+          s.async = true;
+          document.body.appendChild(s);
+        } else if (window.twttr.widgets) {
+          window.twttr.widgets.load(box);
+        }
+      } else {
+        note.textContent = '未能拉取推文内容。' + (r.reason || '') + ' 请用「在新标签打开」。';
+      }
+    } else {
+      note.textContent = '非 X 链接：展示摘要与标签；请用「在新标签打开」查看原文。';
+    }
+  }
+
+  function refresh() {
+    applyFilters();
+    renderTags();
+    renderAccounts();
+    renderTagFilters();
+    renderList();
+    renderPreview(state.selected);
+  }
+
+  let qTimer = null;
+  el.q.addEventListener('input', () => {
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => {
+      state.q = el.q.value;
+      state.page = 1;
+      state.selected = -1;
+      refresh();
+    }, 120);
+  });
+  el.sort.addEventListener('change', () => {
+    state.sort = el.sort.value;
+    state.page = 1;
+    refresh();
+  });
+  el.tags.addEventListener('click', e => {
+    const btn = e.target.closest('.tag');
+    if (!btn) return;
+    state.cat = btn.dataset.c;
+    if (state.cat !== 'x' && state.cat !== 'all') state.account = '';
+    state.page = 1;
+    state.selected = -1;
+    refresh();
+  });
+  el.accounts.addEventListener('click', e => {
+    const btn = e.target.closest('.acc');
+    if (!btn) return;
+    state.account = btn.dataset.a || '';
+    if (state.account && state.cat === 'all') state.cat = 'x';
+    state.page = 1;
+    state.selected = -1;
+    refresh();
+  });
+  if (el.tagFilters) {
+    el.tagFilters.addEventListener('click', e => {
+      const btn = e.target.closest('.tag-chip');
+      if (!btn) return;
+      state.tag = btn.dataset.tg || '';
+      state.page = 1;
+      state.selected = -1;
+      refresh();
+    });
+  }
+  el.prevBtn.addEventListener('click', () => { if (state.page > 1) { state.page--; state.selected = -1; renderList(); renderPreview(-1); } });
+  el.nextBtn.addEventListener('click', () => {
+    const maxPage = Math.max(1, Math.ceil(state.filtered.length / PAGE_SIZE));
+    if (state.page < maxPage) { state.page++; state.selected = -1; renderList(); renderPreview(-1); }
+  });
+  el.list.addEventListener('click', e => {
+    const item = e.target.closest('.item');
+    if (!item) return;
+    state.selected = Number(item.dataset.idx);
+    renderList();
+    renderPreview(state.selected);
+  });
+  el.list.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const item = e.target.closest('.item');
+    if (!item) return;
+    e.preventDefault();
+    state.selected = Number(item.dataset.idx);
+    renderList();
+    renderPreview(state.selected);
+  });
+  el.clearBtn.addEventListener('click', () => {
+    state.q = '';
+    state.cat = 'all';
+    state.account = '';
+    state.tag = '';
+    state.sort = 'newest';
+    state.page = 1;
+    state.selected = -1;
+    el.q.value = '';
+    el.sort.value = 'newest';
+    refresh();
+  });
+  el.closePreview.addEventListener('click', () => {
+    state.selected = -1;
+    renderList();
+    renderPreview(-1);
+  });
+
+  refresh();
+})();
+</script>
+</body>
+</html>
