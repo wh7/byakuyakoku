@@ -252,6 +252,145 @@
     return { sub, postId: parts[ci + 1], commentId };
   }
 
+  function parseYouTube(raw) {
+    let url;
+    try {
+      url = new URL(raw);
+    } catch {
+      return null;
+    }
+    let host = url.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'm.youtube.com' || host === 'music.youtube.com' || host === 'youtube-nocookie.com') host = 'youtube.com';
+    if (host !== 'youtu.be' && host !== 'youtube.com' && !host.endsWith('.youtube.com')) return null;
+    const parts = url.pathname.split('/').filter(Boolean);
+    let id = '';
+    if (host === 'youtu.be') id = parts[0] || '';
+    else if (parts[0] === 'watch' || url.searchParams.get('v')) id = url.searchParams.get('v') || '';
+    else if (['shorts', 'live', 'embed', 'v', 'e'].includes(parts[0])) id = parts[1] || '';
+    id = String(id).replace(/[^A-Za-z0-9_-].*$/, '');
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return null;
+    return { id };
+  }
+
+  function parseGitHub(raw) {
+    let url;
+    try {
+      url = new URL(raw);
+    } catch {
+      return null;
+    }
+    const host = url.hostname.toLowerCase();
+    const parts = url.pathname.split('/').filter(Boolean).map(decodePart);
+    if (host === 'gist.github.com') {
+      const owner = parts.length >= 2 ? parts[0] : '';
+      const gistId = parts.length >= 2 ? parts[1] : (parts[0] || '');
+      return { owner, repo: '', kind: 'gist', number: gistId.slice(0, 7), path: '' };
+    }
+    if (host.endsWith('.github.io') && host !== 'github.io') {
+      const owner = host.slice(0, -'.github.io'.length);
+      return { owner, repo: '', kind: 'pages', number: '', path: parts.join('/') };
+    }
+    if (host !== 'github.com') return null;
+    const owner = parts[0] || '';
+    const repo = parts[1] || '';
+    const section = (parts[2] || '').toLowerCase();
+    let kind = repo ? 'repo' : 'user';
+    let number = '';
+    let path = '';
+    if ((section === 'issues' || section === 'pull' || section === 'discussions') && parts[3]) {
+      kind = section === 'issues' ? 'issue' : section === 'pull' ? 'pr' : 'discussion';
+      number = parts[3];
+    } else if (section === 'commit' && parts[3]) {
+      kind = 'commit';
+      number = parts[3].slice(0, 7);
+    } else if (section === 'releases') {
+      kind = 'releases';
+      path = parts.slice(3).join('/');
+    } else if (section === 'blob' || section === 'tree') {
+      kind = section;
+      path = parts.slice(3).join('/');
+    } else if (section === 'wiki') kind = 'wiki';
+    else if (section === 'actions') kind = 'actions';
+    else if (section) {
+      kind = 'path';
+      path = parts.slice(2).join('/');
+    }
+    return { owner, repo, kind, number, path };
+  }
+
+  const GH_KIND = {
+    repo: '仓库',
+    user: '用户',
+    issue: 'Issue',
+    pr: 'Pull request',
+    discussion: 'Discussion',
+    commit: 'Commit',
+    releases: 'Releases',
+    blob: '文件',
+    tree: '目录',
+    gist: 'Gist',
+    pages: 'GitHub Pages',
+    wiki: 'Wiki',
+    actions: 'Actions',
+    path: '路径',
+  };
+
+  function escapeReg(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function githubKindLabel(info) {
+    const base = GH_KIND[info.kind] || 'GitHub';
+    if (info.number && (info.kind === 'issue' || info.kind === 'pr' || info.kind === 'discussion' || info.kind === 'gist' || info.kind === 'commit')) {
+      return info.kind === 'issue' || info.kind === 'pr' || info.kind === 'discussion'
+        ? `${base} #${info.number}`
+        : `${base} ${info.number}`;
+    }
+    return base;
+  }
+
+  function tidyGitHubNote(text, info) {
+    let t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!t || !info || !info.owner) return t;
+    t = t.replace(/\s*[·•|]\s*GitHub\s*$/i, '').trim();
+    const pair = info.repo ? `${info.owner}/${info.repo}` : info.owner;
+    const pairRe = escapeReg(pair);
+    t = t.replace(new RegExp(`^GitHub\\s*[–—-]\\s*${pairRe}\\s*[:：]\\s*`, 'i'), '');
+    t = t.replace(new RegExp(`^${pairRe}\\s*[:：]\\s*`, 'i'), '');
+    let matched = t.match(new RegExp(`^(.*?)\\s*[·•|]\\s*(?:Issue|Pull Request|Discussion)\\s*#\\d+\\s*[·•|]\\s*${pairRe}\\s*$`, 'i'));
+    if (matched && matched[1].trim()) return matched[1].trim();
+    matched = t.match(new RegExp(`^(.*?)\\s*[·•|]\\s*${pairRe}\\s*[·•|]\\s*(?:Issue|Pull Request|Discussion)\\s*#\\d+\\s*$`, 'i'));
+    if (matched && matched[1].trim()) return matched[1].trim();
+    if (info.kind === 'releases' && new RegExp(`^(?:Releases|Tags)\\s*[·•|]\\s*${pairRe}\\s*$`, 'i').test(t)) return '';
+    return t.trim();
+  }
+
+  function shortUrl(raw) {
+    try {
+      const url = new URL(raw);
+      const path = url.pathname === '/' ? '' : url.pathname;
+      let text = `${url.hostname.replace(/^www\./, '')}${path}`;
+      if (url.search) {
+        const q = url.search.slice(1);
+        text += `?${q.length > 64 ? `${q.slice(0, 64)}…` : q}`;
+      }
+      try {
+        return decodeURI(text);
+      } catch {
+        return text;
+      }
+    } catch {
+      return String(raw || '');
+    }
+  }
+
+  function videoPlatform(row) {
+    const domain = String(row.d || '').toLowerCase();
+    if (domain.includes('bilibili')) return '哔哩哔哩';
+    if (domain.includes('tiktok')) return 'TikTok';
+    return row.d || '视频';
+  }
+
   function isNarrow() {
     return narrowMq.matches;
   }
@@ -563,21 +702,19 @@
       const pick = state.selectMode
         ? `<input class="pick" type="checkbox" aria-label="选择" ${picked.has(row.id) ? 'checked' : ''}>`
         : '';
-      const tg = state.showTg && row.tg_url ? tgAnchor(row.tg_url) : '';
       return `<div class="item${on ? ' active' : ''}${state.selectMode ? ' selecting' : ''}" role="listitem" tabindex="0" data-id="${row.id}" aria-current="${on ? 'true' : 'false'}" title="${esc(title)}">
         ${pick}
         <span class="badge ${esc(row.c)}">${CAT[row.c] || esc(row.c)}</span>
         <span class="line">
           <span class="title">${esc(title)}</span>
           ${handle ? `<span class="handle">${esc(handle)}</span>` : ''}
-          ${tg}
         </span>
         <span class="date">${esc((row.t || '').slice(0, 10))}</span>
       </div>`;
     }).join('');
   }
 
-  function mediaGrid(entries, eager) {
+  function mediaGrid(entries, eager, extraClass) {
     const ready = [];
     for (const entry of entries) {
       const chain = mediaChain(entry);
@@ -590,7 +727,8 @@
       const loading = eager ? 'eager' : 'lazy';
       return `<a class="cell" href="${esc(item.href)}" target="_blank" rel="noopener noreferrer" aria-label="查看大图"><img class="pending" src="${esc(item.chain[0])}" data-chain="${esc(JSON.stringify(item.chain))}" alt="" referrerpolicy="no-referrer" decoding="async" loading="${loading}"></a>`;
     }).join('');
-    return `<div class="media n${n}">${cells}</div>`;
+    const extra = extraClass ? ` ${extraClass}` : '';
+    return `<div class="media n${n}${extra}">${cells}</div>`;
   }
 
   function fitSingle(img) {
@@ -742,7 +880,7 @@
 
   function cardShell(it, kind, inner) {
     const selected = it.id === state.selectedId ? ' selected' : '';
-    const embed = kind === 'link' ? '' : '<div class="embed-host"></div>';
+    const embed = kind === 'x' || kind === 'reddit' ? '<div class="embed-host"></div>' : '';
     return `<article class="card${selected}" data-id="${it.id}" data-kind="${kind}" data-url="${esc(it.u)}">${embed}${inner}</article>`;
   }
 
@@ -796,17 +934,107 @@
           ${tgAnchor(it.tg_url)}
         </div>`);
     }
-    const title = it.s || it.u;
+    if (it.c === 'vid' || parseYouTube(it.u)) return renderVideoCard(it, index);
+    if (it.c === 'gh' || parseGitHub(it.u)) return renderGitHubCard(it, index);
+    return renderArticleCard(it, index);
+  }
+
+  function youtubeThumbChain(it, id) {
+    const chain = [];
+    const push = (url) => {
+      const src = safeSrc(url);
+      if (src && !chain.includes(src)) chain.push(src);
+    };
+    for (const entry of parseMedia(it.m)) {
+      for (const url of mediaChain(entry)) push(url);
+    }
+    push(`https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg`);
+    return chain;
+  }
+
+  function renderVideoCard(it, index) {
+    const yt = parseYouTube(it.u);
+    const when = timeLabel(it.t);
+    const note = String(it.s || '').trim();
+    const eager = index < 2;
+    if (yt) {
+      const channel = it.an || (it.a ? `@${it.a}` : '');
+      const chain = youtubeThumbChain(it, yt.id);
+      const loading = eager ? 'eager' : 'lazy';
+      return cardShell(it, 'yt', `
+        <div class="video yt custom-card">
+          <a class="video-thumb" href="${esc(it.u)}" target="_blank" rel="noopener noreferrer" aria-label="在 YouTube 打开"><img class="pending" src="${esc(chain[0])}" data-chain="${esc(JSON.stringify(chain))}" alt="" referrerpolicy="no-referrer" decoding="async" loading="${loading}"><span class="play" aria-hidden="true"></span></a>
+          <div class="kicker">
+            <span class="badge vid">视频</span>
+            <span>${esc(channel || 'YouTube')}</span>
+            ${when ? `<span class="when">${esc(when)}</span>` : ''}
+          </div>
+          <h2 class="sum-title">${esc(note || 'YouTube 视频')}</h2>
+          <a class="open" href="${esc(it.u)}" target="_blank" rel="noopener noreferrer">在 YouTube 打开</a>
+          ${tgAnchor(it.tg_url)}
+        </div>`);
+    }
+    const platform = videoPlatform(it);
+    return cardShell(it, 'video', `
+      <div class="video custom-card">
+        <div class="kicker">
+          <span class="badge vid">视频</span>
+          <span>${esc(platform)}</span>
+          ${when ? `<span class="when">${esc(when)}</span>` : ''}
+        </div>
+        ${mediaGrid(parseMedia(it.m), eager, 'hero')}
+        <h2 class="sum-title">${esc(note || platform)}</h2>
+        <p class="sum-url">${esc(shortUrl(it.u))}</p>
+        <a class="open" href="${esc(it.u)}" target="_blank" rel="noopener noreferrer">打开视频</a>
+        ${tgAnchor(it.tg_url)}
+      </div>`);
+  }
+
+  function renderGitHubCard(it, index) {
+    const info = parseGitHub(it.u) || { owner: '', repo: '', kind: 'repo', number: '', path: '' };
+    const heading = info.kind === 'pages'
+      ? `${info.owner}.github.io`
+      : (info.repo ? `${info.owner}/${info.repo}` : (info.owner || it.d || 'GitHub'));
+    const when = timeLabel(it.t);
+    const note = tidyGitHubNote(it.s, info);
+    const path = info.path || '';
+    return cardShell(it, 'gh', `
+      <div class="github custom-card">
+        <div class="tweet-h">
+          <div class="avatar github-mark" aria-hidden="true">GH</div>
+          <div class="who">
+            <span class="name">${esc(heading)}</span>
+            <span class="handle">${esc(githubKindLabel(info))}</span>
+            ${when ? `<span class="when">· ${esc(when)}</span>` : ''}
+          </div>
+        </div>
+        ${path ? `<p class="gh-path">${esc(path)}</p>` : ''}
+        ${note ? `<div class="tweet-body gh-note">${linkify(note)}</div>` : ''}
+        ${mediaGrid(parseMedia(it.m), index < 2)}
+        <a class="open" href="${esc(it.u)}" target="_blank" rel="noopener noreferrer">在 GitHub 打开</a>
+        ${tgAnchor(it.tg_url)}
+      </div>`);
+  }
+
+  function renderArticleCard(it, index) {
+    const when = timeLabel(it.t);
+    const title = String(it.s || '').trim() || it.d || it.u;
+    const tx = String(it.tx || '').trim();
+    const showTx = Boolean(tx && tx !== String(it.s || '').trim());
+    const media = parseMedia(it.m);
+    const openLabel = it.c === 'art' ? '打开原文' : '打开链接';
     return cardShell(it, 'link', `
-      <div class="summary custom-card">
+      <div class="summary article custom-card">
         <div class="kicker">
           <span class="badge ${esc(it.c)}">${CAT[it.c] || esc(it.c)}</span>
           ${it.d ? `<span>${esc(it.d)}</span>` : ''}
-          ${it.t ? `<span class="when">${esc(it.t.replace('T', ' ').slice(0, 16))}</span>` : ''}
+          ${when ? `<span class="when">${esc(when)}</span>` : ''}
         </div>
+        ${media.length ? mediaGrid(media, index < 2, media.length === 1 ? 'hero' : '') : ''}
         <h2 class="sum-title">${esc(title)}</h2>
-        ${mediaGrid(media, eager)}
-        <a class="open" href="${esc(it.u)}" target="_blank" rel="noopener noreferrer">打开链接</a>
+        ${showTx ? `<div class="sum-excerpt">${linkify(tx)}</div>` : ''}
+        <p class="sum-url">${esc(shortUrl(it.u))}</p>
+        <a class="open" href="${esc(it.u)}" target="_blank" rel="noopener noreferrer">${openLabel}</a>
         ${tgAnchor(it.tg_url)}
       </div>`);
   }

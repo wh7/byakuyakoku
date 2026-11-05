@@ -8,6 +8,30 @@
 <title>白夜国书签</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231d9bf0'/%3E%3C/svg%3E" />
 <style>
+/* Latin letters and Western quotes stay on a Latin face. With lang=zh-CN, a CJK
+   font earlier in the stack (PingFang, YaHei, Noto Sans SC) supplies its own
+   glyphs for ' " ’ ”, which read as Chinese quotation marks inside English. */
+@font-face {
+  font-family: "Byaku Latin";
+  font-style: normal;
+  font-weight: 400;
+  src: local("Segoe UI"), local("Helvetica Neue"), local("Arial"), local("Noto Sans"), local("Noto Sans Regular"), local("Liberation Sans"), local("DejaVu Sans"), local("Roboto"), local("Inter Regular");
+  unicode-range: U+0000-00FF, U+0100-024F, U+02B0-02FF, U+2000-206F, U+2070-209F, U+20A0-20CF, U+2100-214F, U+2190-21FF, U+2200-22FF, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Byaku Latin";
+  font-style: normal;
+  font-weight: 700;
+  src: local("Segoe UI Bold"), local("Helvetica Neue Bold"), local("Arial Bold"), local("Noto Sans Bold"), local("Liberation Sans Bold"), local("DejaVu Sans Bold"), local("Roboto Bold"), local("Inter Bold");
+  unicode-range: U+0000-00FF, U+0100-024F, U+02B0-02FF, U+2000-206F, U+2070-209F, U+20A0-20CF, U+2100-214F, U+2190-21FF, U+2200-22FF, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Byaku Mono";
+  font-style: normal;
+  font-weight: 400;
+  src: local("Cascadia Mono"), local("Liberation Mono"), local("DejaVu Sans Mono"), local("Noto Sans Mono"), local("Consolas"), local("Menlo");
+  unicode-range: U+0000-00FF, U+2000-206F;
+}
 :root {
   color-scheme: light;
   --bg: #f4f0e8;
@@ -19,7 +43,7 @@
   --blue-deep: #1478c2;
   --blue-soft: #e8f5fe;
   --shadow: 0 1px 2px rgba(70, 50, 20, .04);
-  --sans: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --sans: "Byaku Latin", "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", "Liberation Sans", sans-serif, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "WenQuanYi Micro Hei", sans-serif;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -263,7 +287,6 @@ a { color: var(--blue-deep); }
   color: var(--muted);
 }
 .tg-link { font-size: .78rem; font-weight: 650; }
-.item .tg-link { margin-left: 4px; }
 
 .feed {
   padding: 14px 16px 18px;
@@ -280,7 +303,7 @@ a { color: var(--blue-deep); }
   border-color: #9fd0f5;
   box-shadow: 0 0 0 3px rgba(29, 155, 240, .18);
 }
-.tweet, .summary, .reddit {
+.tweet, .summary, .reddit, .video, .github {
   background: #fff;
   border: 1px solid #e6ecf0;
   border-radius: 16px;
@@ -370,6 +393,88 @@ a { color: var(--blue-deep); }
 .reddit .tweet-body { color: #1a1a1b; }
 .reddit .open { background: #ff4500; }
 .reddit .open:hover { background: #e03d00; }
+.sum-excerpt {
+  margin: 8px 0 0;
+  color: #3d3832;
+  font-size: .95rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sum-url {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: .82rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.media.hero { margin-top: 10px; }
+.media.hero.n1 .cell { aspect-ratio: 16 / 9; max-height: 380px; }
+.video { border-color: #f3e2c8; }
+.video-thumb {
+  position: relative;
+  display: block;
+  margin: 0 0 12px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #1c1916;
+  aspect-ratio: 16 / 9;
+}
+.video-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  background: #1c1916;
+}
+.video-thumb img.pending { opacity: 0; }
+.video-thumb .play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 64px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  border-radius: 12px;
+  background: #b7791f;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(28, 25, 22, .25);
+}
+.video.yt .video-thumb .play { background: #ff0033; }
+.video-thumb .play::before {
+  content: "";
+  border-style: solid;
+  border-width: 8px 0 8px 14px;
+  border-color: transparent transparent transparent #fff;
+  margin-left: 3px;
+}
+.video-thumb.failed img { display: none; }
+.video .open { background: #b7791f; }
+.video .open:hover { background: #946214; }
+.video.yt .open { background: #ff0033; }
+.video.yt .open:hover { background: #d4002a; }
+.github { border-color: #d8dee4; }
+.github-mark {
+  background: #24292f;
+  border-radius: 50%;
+  font-size: .72rem;
+  letter-spacing: .02em;
+}
+.gh-path {
+  margin: 10px 0 0;
+  color: #57606a;
+  font: 12.5px/1.45 "Byaku Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  overflow-wrap: anywhere;
+}
+.github .gh-note { margin-top: 10px; color: #1f2328; }
+.github .open { background: #24292f; }
+.github .open:hover { background: #1b1f23; }
 .embed-host:empty { display: none; }
 .embed-host:not(:empty) { margin-bottom: 10px; }
 .embed-host .twitter-tweet { margin: 0 auto !important; }

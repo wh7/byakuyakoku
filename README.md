@@ -6,7 +6,7 @@ GitHub Pages 从 `master` 根目录发布。打开后在浏览器里查询书签
 
 ## 文件
 
-- `index.html`、`app.js`：浅色界面。宽屏是左侧书签列表加中间本页卡片；窄屏仍是列表或全屏卡片，用「返回」回来。
+- `index.html`、`app.js`：浅色界面。宽屏是左侧书签列表加中间本页卡片；窄屏仍是列表或全屏卡片，用「返回」回来。西文和 `' " ’ ”` 用单独的拉丁字体（`unicode-range`），中文仍走苹方、思源、微软雅黑这一路，避免英文里的撇号被画成中文引号。
 - `data/bookmarks.jsonl`：书签的源数据，一行一个对象，`id` 稳定不重排。字段有 `url`、`category`、`domain`、`saved_at`、`title`、`account`、`account_name`、`text`、`media`、`tags`、`tg_url`。
 - `bookmarks.db`：由 JSONL 生成的 SQLite，给页面做本地查询。列仍是 `u` `c` `d` `t` `s` `a` `an` `tx` `m` `tg` `tg_url`，另有标签表。
 - `media/`：构建时镜像的缩略图，文件名是内容哈希。页面优先用这些站内地址。
@@ -28,7 +28,13 @@ GitHub Pages 从 `master` 根目录发布。打开后在浏览器里查询书签
 
 X 和 Reddit 用缓存的正文和图片画卡片。图片先请求 `media/` 里的副本；失败再试原来的地址，Twitter 再试 `name=small` 和 `name=large`。全部失败才显示「图片未显示」。点击图片打开原图地址。官方嵌入只挂在当前选中的那一条上，打不开时卡片仍在。
 
-勾选「显示 Telegram 原消息」后，有 `tg_url` 的条目会多一个链接。偏好记在 localStorage。
+YouTube（含 `youtu.be`、Shorts、直播）画视频卡片。标题用保存的文字；封面优先用 `media/` 里的镜像，没有就按视频 id 请求 `i.ytimg.com` 的缩略图。点封面或「在 YouTube 打开」到原视频，不为每一条加载播放器。哔哩哔哩、TikTok 等同属视频分类，没有封面时只显示标题、链接和打开按钮。
+
+GitHub 按链接显示 `owner/repo`，以及 Issue、Pull request、Discussion、提交、文件路径这类提示。说明文字用保存的标题，并去掉页面标题里重复的仓库名。
+
+文章和其他链接显示分类、域名、标题和打开按钮。有 `text` 且和标题不同时多一段摘录，有 `media` 时显示图片。
+
+勾选「显示 Telegram 原消息」后，有 `tg_url` 的条目只在中间的完整卡片上多一个链接。左边列表和窄屏列表都不放这个链接。偏好记在 localStorage。
 
 ## 本机隐藏和管理员
 
