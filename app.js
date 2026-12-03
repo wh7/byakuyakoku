@@ -22,6 +22,7 @@
     maxPage: 1,
     showTg: false,
     selectMode: false,
+    day: '', // byaku-day-view: '' = 全部, 'latest' = 最近一天, or 'YYYY-MM-DD'
   };
   const session = { login: '', authError: '' };
 
@@ -70,6 +71,13 @@
     logoutBtn: document.getElementById('logoutBtn'),
     adminClose: document.getElementById('adminClose'),
     adminMsg: document.getElementById('adminMsg'),
+    dayToggle: document.getElementById('dayToggle'),
+    dayNav: document.getElementById('dayNav'),
+    dayPrev: document.getElementById('dayPrev'),
+    dayNext: document.getElementById('dayNext'),
+    dayInput: document.getElementById('dayInput'),
+    dayLatest: document.getElementById('dayLatest'),
+    dayInfo: document.getElementById('dayInfo'),
   };
 
   let db = null;
@@ -84,6 +92,9 @@
   const narrowMq = window.matchMedia('(max-width: 899px)');
   const hidden = new Set();
   const picked = new Set();
+  const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+  let days = []; // collection days (GMT+8, from saved_at) that have items, newest first
 
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
@@ -455,6 +466,69 @@
     return `<a class="tg-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Telegram 原消息</a>`;
   }
 
+  function normDay(raw) {
+    const v = String(raw || '').trim();
+    if (v === 'latest' || v === 'today' || v === '1') return 'latest';
+    return DAY_RE.test(v) ? v : '';
+  }
+
+  function nextDate(day) {
+    const d = new Date(`${day}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function prevDate(day) {
+    const d = new Date(`${day}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - 1);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function activeDay() {
+    if (!state.day) return '';
+    if (state.day === 'latest') return days[0] || '';
+    return state.day;
+  }
+
+  function dayLabel(day) {
+    if (!day) return '';
+    const d = new Date(`${day}T00:00:00Z`);
+    return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日 周${WEEK[d.getUTCDay()]}`;
+  }
+
+  function loadDays() {
+    const hide = hiddenClause();
+    days = all(
+      `SELECT substr(t, 1, 10) AS day, COUNT(*) AS n FROM items WHERE t != ''${hide ? ` AND ${hide}` : ''} GROUP BY day ORDER BY day DESC`
+    ).map((row) => row.day).filter((day) => DAY_RE.test(day));
+  }
+
+  function renderDayBar(total) {
+    const on = Boolean(state.day);
+    const day = activeDay();
+    el.dayToggle.classList.toggle('active', on);
+    el.dayToggle.setAttribute('aria-pressed', on ? 'true' : 'false');
+    el.dayNav.hidden = !on;
+    if (!on) return;
+    el.dayInput.value = day;
+    if (days.length) {
+      el.dayInput.min = days[days.length - 1];
+      el.dayInput.max = days[0];
+    }
+    const older = days.find((d) => d < day);
+    const newer = [...days].reverse().find((d) => d > day);
+    el.dayPrev.disabled = !older;
+    el.dayNext.disabled = !newer;
+    el.dayLatest.hidden = state.day === 'latest' || day === days[0];
+    const latestTag = day && day === days[0] ? '（最近一天）' : '';
+    el.dayInfo.textContent = day ? `${dayLabel(day)}${latestTag} · ${total} 条` : '还没有数据';
+  }
+
+  function setDay(value) {
+    state.day = normDay(value);
+    refresh({ resetPage: true, clearSelection: true, scrollList: true, history: 'push' });
+  }
+
   function readUrl() {
     const params = new URLSearchParams(location.search);
     const cat = params.get('c') || 'all';
@@ -466,6 +540,7 @@
       sort: params.get('sort') === 'oldest' ? 'oldest' : 'newest',
       account: params.get('a') || '',
       tag: params.get('tag') || '',
+      day: normDay(params.get('day') || ''),
       page: Number.isFinite(page) && page > 0 ? page : 1,
       selectedId: Number.isFinite(selected) && selected > 0 ? selected : 0,
     };
@@ -478,6 +553,7 @@
     state.sort = url.sort;
     state.account = url.account;
     state.tag = url.tag;
+    state.day = url.day;
     state.page = url.page;
     state.selectedId = hidden.has(url.selectedId) ? 0 : url.selectedId;
     el.q.value = state.q;
@@ -492,6 +568,7 @@
     if (state.sort !== 'newest') url.searchParams.set('sort', state.sort);
     if (state.account) url.searchParams.set('a', state.account);
     if (state.tag) url.searchParams.set('tag', state.tag);
+    if (state.day) url.searchParams.set('day', state.day);
     if (state.page > 1) url.searchParams.set('p', String(state.page));
     if (state.selectedId) url.searchParams.set('id', String(state.selectedId));
     const next = `${url.pathname}${url.search}`;
@@ -559,6 +636,7 @@
   }
 
   function loadFacets() {
+    loadDays();
     const hide = hiddenClause();
     const where = hide ? ` AND ${hide}` : '';
     topAccounts = all(
@@ -597,6 +675,11 @@
     if (state.tag) {
       clauses.push('id IN (SELECT item_id FROM item_tags WHERE tag = ?)');
       params.push(state.tag);
+    }
+    const day = activeDay();
+    if (day) {
+      clauses.push('t >= ? AND t < ?');
+      params.push(`${day}T00:00:00`, `${nextDate(day)}T00:00:00`);
     }
     const hide = hiddenClause();
     if (hide) clauses.push(hide);
@@ -1122,6 +1205,7 @@
       f.params.concat([PAGE_SIZE, (state.page - 1) * PAGE_SIZE])
     );
     renderCats(counts);
+    renderDayBar(total);
     renderAccounts();
     renderTagFilters();
     renderActiveFilters();
@@ -1451,6 +1535,23 @@
     if (btn.dataset.clear === 'tag') state.tag = '';
     refresh({ resetPage: true, clearSelection: true, scrollList: true });
   });
+  el.dayToggle.addEventListener('click', () => setDay(state.day ? '' : 'latest'));
+  el.dayLatest.addEventListener('click', () => setDay('latest'));
+  el.dayPrev.addEventListener('click', () => {
+    const day = activeDay();
+    const older = days.find((d) => d < day);
+    if (older) setDay(older);
+  });
+  el.dayNext.addEventListener('click', () => {
+    const day = activeDay();
+    const newer = [...days].reverse().find((d) => d > day);
+    if (newer) setDay(newer);
+  });
+  el.dayInput.addEventListener('change', () => {
+    const v = el.dayInput.value;
+    if (DAY_RE.test(v)) setDay(v === days[0] ? 'latest' : v);
+  });
+
   function jumpPage(raw) {
     const max = state.maxPage || 1;
     let n = parseInt(String(raw).trim(), 10);
@@ -1562,6 +1663,7 @@
     state.cat = 'all';
     state.account = '';
     state.tag = '';
+    state.day = '';
     state.sort = 'newest';
     el.q.value = '';
     el.sort.value = 'newest';
@@ -1662,6 +1764,7 @@
     db = new SQL.Database(new Uint8Array(buf));
     db.run('PRAGMA query_only = ON');
     loadHidden();
+    loadDays();
     state.showTg = localStorage.getItem(TG_KEY) === '1';
     el.showTg.checked = state.showTg;
     applyUrl();

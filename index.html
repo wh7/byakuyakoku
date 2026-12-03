@@ -170,6 +170,20 @@ a { color: var(--blue-deep); }
   font-size: .88rem;
 }
 .tg-toggle input { width: 1.05rem; height: 1.05rem; }
+.day-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.day-toggle.active { background: #c2410c; border-color: transparent; color: #fff; font-weight: 650; }
+.day-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.day-nav[hidden] { display: none; }
+.day-nav .btn { padding: 5px 10px; font-size: .85rem; }
+.day-nav input[type="date"] {
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 10px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: .85rem;
+}
+.day-info { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
 
 .workspace {
   flex: 1 1 auto;
@@ -612,6 +626,16 @@ dialog::backdrop { background: rgba(28, 25, 22, .35); }
       <button type="button" class="chip" data-c="vid">视频</button>
       <button type="button" class="chip" data-c="gh">GitHub</button>
       <button type="button" class="chip" data-c="oth">其他</button>
+    </div>
+    <div class="day-bar" id="dayBar">
+      <button type="button" class="chip day-toggle" id="dayToggle" aria-pressed="false" title="只看最近一天收集的条目（按北京时间 GMT+8 分日）">最近一天</button>
+      <div class="day-nav" id="dayNav" hidden>
+        <button class="btn" id="dayPrev" type="button" aria-label="前一天">‹ 前一天</button>
+        <input type="date" id="dayInput" aria-label="选择日期" />
+        <button class="btn" id="dayNext" type="button" aria-label="后一天">后一天 ›</button>
+        <button class="btn" id="dayLatest" type="button" hidden>回到最近一天</button>
+        <span class="day-info" id="dayInfo"></span>
+      </div>
     </div>
     <label class="tg-toggle"><input type="checkbox" id="showTg">显示 Telegram 原消息</label>
     <div class="active-filters" id="activeFilters" hidden></div>
